@@ -166,6 +166,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         _recognizer.PointerLock += on =>
         {
             _pointerHeld = on;
+            if (!on) SettleSlide(_touchId);
             if (_router == null) return;
             _router.HoldPointerUntil(on ? Environment.TickCount64 + 250 : 0);
             // The finger moved the pointer before the gesture was recognized; put it back.
@@ -214,10 +215,22 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     /// <summary>Edge slides whose action tracks the finger, resolved once per touch.</summary>
     private HashSet<string> _sliders = [];
 
-    private (int Touch, float Percent) _slid = (-1, -1);
+    private (int Touch, float Percent, long Osd) _slid = (-1, -1, 0);
 
     /// <summary>A volume this close to what was last written is not worth another write.</summary>
     private const float VolumeStep = 0.4f;
+
+    /// <summary>
+    /// How often the volume overlay is poked while a finger slides. Windows hides it about a second
+    /// and a half after the last volume key, and a finger resting on the slider sends none.
+    /// </summary>
+    private const long OsdRefreshMs = 600;
+
+    /// <summary>
+    /// How long after poking the overlay the volume is written on every frame. The key press is
+    /// handled asynchronously, so the 2% it adds can land after the write that was meant to undo it.
+    /// </summary>
+    private const long OsdSettleMs = 200;
 
     private HashSet<string> SliderGestures()
     {
@@ -238,19 +251,35 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         if (_touchpadMouse == null || TouchpadSettings.Owner(key) != null) return;
         if (ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key) is not VolumeAction volume) return;
         var percent = (float)(along * 100);
+        var now = Environment.TickCount64;
         var started = _slid.Touch != touch;
-        if (!started && Math.Abs(percent - _slid.Percent) < VolumeStep) return;
-        _slid = (touch, percent);
-        if (started)
-        {
-            LogPress(GestureLabel(key), 1, volume);
-            // Windows only shows the volume overlay for a key, and once up it follows the level: one
-            // press puts it on screen, and the 2% it moved is overwritten by the finger's own value.
-            if (volume.Osd) InputSynth.Tap("volume_up");
-            TouchpadGestureFired?.Invoke(key);
-        }
-
+        // Windows shows the volume overlay for a key, not for a level set through Core Audio, and once
+        // up it follows the level and hides itself a moment after the last key. So a key goes out as
+        // the slide starts and keeps going out while it lasts, and the 2% each one adds is overwritten
+        // by the finger's own value here and on the frames right after.
+        var poke = volume.Osd && (started || now - _slid.Osd >= OsdRefreshMs);
+        var settling = volume.Osd && now - _slid.Osd <= OsdSettleMs;
+        if (!started && !poke && !settling && Math.Abs(percent - _slid.Percent) < VolumeStep) return;
+        _slid = (touch, percent, poke ? now : _slid.Osd);
+        if (started) LogPress(GestureLabel(key), 1, volume);
+        if (poke) InputSynth.Tap("volume_up");
         SystemVolume.Write(percent, unmute: started);
+        if (started) TouchpadGestureFired?.Invoke(key);
+    }
+
+    /// <summary>
+    /// Writes a finished slide's last value once more. A key press that kept the overlay up may be
+    /// handled after the finger is already gone, which would leave the volume 2% above where it was left.
+    /// </summary>
+    private void SettleSlide(int touch)
+    {
+        if (_slid.Touch != touch || _slid.Osd == 0) return;
+        var percent = _slid.Percent;
+        _ = Task.Delay(TimeSpan.FromMilliseconds(OsdSettleMs))
+            .ContinueWith(_ => QueueAction(() =>
+            {
+                if (_slid.Touch == touch) SystemVolume.Write(percent);
+            }), TaskScheduler.Default);
     }
 
     private static string GestureLabel(string key) => TouchpadGestures.Find(key) is { } gesture
