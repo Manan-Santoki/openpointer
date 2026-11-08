@@ -15,6 +15,7 @@ namespace OpenPointer.Config;
 [JsonDerivedType(typeof(GestureAction), "gesture")]
 [JsonDerivedType(typeof(ActionRingAction), "ring")]
 [JsonDerivedType(typeof(DpiAction), "dpi")]
+[JsonDerivedType(typeof(VolumeAction), "volume")]
 [JsonDerivedType(typeof(WheelModeAction), "wheelMode")]
 [JsonDerivedType(typeof(SwitchHostAction), "switchHost")]
 public abstract record ActionSpec
@@ -230,6 +231,19 @@ public sealed record DpiAction(DpiMode Mode, int Value = 800, List<int>? Values 
         DpiMode.Shift => $"Precision ({Value} DPI)",
         _ => "Cycle DPI",
     };
+}
+
+/// <summary>
+/// Follows the system volume with the finger: how far along an edge it is sets the level, so one
+/// slide from end to end covers 0-100 and back again the other way. Only edge slides report a
+/// position, so a button or a tap bound to this does nothing.
+/// </summary>
+public sealed record VolumeAction : ActionSpec
+{
+    /// <summary>Pop the Windows volume overlay as the slide starts, so the level is visible while it moves.</summary>
+    public bool Osd { get; init; } = true;
+
+    public override string Describe() => "Volume slider";
 }
 
 /// <summary>Toggles the scroll wheel between ratchet and free spin (MX SmartShift wheels).</summary>

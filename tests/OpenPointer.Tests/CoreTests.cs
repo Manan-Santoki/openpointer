@@ -224,6 +224,16 @@ public class RingTests
     public void SmallMovementSelectsNothing() => Assert.Equal(-1, Ring(8).Pick(10, -20));
 
     [Fact]
+    public void TheVolumeSliderRoundTripsThroughConfig()
+    {
+        var config = new AppConfig { Profiles = [new Profile { Buttons = { ["touchpad:edge-bottom-right"] = new VolumeAction() } }] };
+        var json = ConfigStore.Serialize(config);
+        Assert.Contains("\"type\": \"volume\"", json);
+        var parsed = ConfigStore.Parse(json);
+        Assert.True(Assert.IsType<VolumeAction>(parsed.DefaultProfile.Buttons["touchpad:edge-bottom-right"]).Osd);
+    }
+
+    [Fact]
     public void RingRoundTripsThroughConfig()
     {
         var config = new AppConfig { Profiles = [new Profile { Buttons = { ["back"] = ActionRingAction.Defaults } }] };

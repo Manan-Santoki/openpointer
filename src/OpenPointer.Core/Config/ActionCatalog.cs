@@ -70,6 +70,7 @@ public static class ActionCatalog
             new("Volume up", new KeysAction("volume_up")),
             new("Volume down", new KeysAction("volume_down")),
             new("Mute", new KeysAction("volume_mute")),
+            new("Volume slider (edge slide)", new VolumeAction()),
         ]),
         new("Pointer",
         [

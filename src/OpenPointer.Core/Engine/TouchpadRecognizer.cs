@@ -13,6 +13,11 @@ internal sealed class TouchpadRecognizer
     // Zones and distances are in pad heights, so they feel the same on wide and narrow pads.
     internal const double CornerX = TouchpadGestures.CornerX, CornerY = TouchpadGestures.CornerY, EdgeBand = TouchpadGestures.EdgeBand, EdgeKeep = 0.16, EdgeStep = 0.08, SwipeIn = 0.25,
         Still = 0.03, MultiSwipe = 0.2;
+    /// <summary>
+    /// How much of each end of an edge reads as fully 0 or 1 for a slide that tracks the finger: a
+    /// fingertip never centres on the very rim, so without it the ends stay out of reach.
+    /// </summary>
+    internal const double EdgeMargin = 0.05;
     internal const int CircleTurns = 2;
     /// <summary>
     /// A circle must span at least this many pad heights each way (about 15 mm on a typical pad) and
@@ -42,6 +47,16 @@ internal sealed class TouchpadRecognizer
 
     /// <summary>Raised with a gesture key each time it fires (repeating gestures fire several times).</summary>
     public event Action<string>? Fired;
+
+    /// <summary>
+    /// Raised on every frame of a slide along an edge whose action tracks the finger, with how far
+    /// along that edge it is: 0 at the left end of a horizontal edge or the bottom of a vertical one,
+    /// 1 at the other. <see cref="Fired"/> stays quiet for that edge, as it is not stepping.
+    /// </summary>
+    public event Action<string, double>? Sliding;
+
+    /// <summary>Tells whether a gesture's action tracks the finger instead of firing step by step.</summary>
+    public Func<string, bool>? Continuous { get; set; }
 
     /// <summary>Raised when a one-finger gesture takes over, so the pointer stops following the finger.</summary>
     public event Action<bool>? PointerLock;
@@ -139,6 +154,13 @@ internal sealed class TouchpadRecognizer
             // Left the edge: a normal pointer move after all, unless it already fired.
             _mode = _locked ? Mode.Done : Mode.Undecided;
             if (!_locked) _edge = null;
+            return;
+        }
+
+        if (Tracking() is { } tracked)
+        {
+            Lock(true);
+            Sliding?.Invoke(tracked, Along(point));
             return;
         }
 
@@ -256,6 +278,34 @@ internal sealed class TouchpadRecognizer
     }
 
     private bool EdgeAssigned(string edge) => Active.Any(k => k.StartsWith(TouchpadGestures.Key($"edge-{edge}-"), StringComparison.Ordinal));
+
+    /// <summary>
+    /// This edge's gesture whose action tracks the finger, if either direction has one. Direction
+    /// does not matter to such an action, so whichever one holds it drives the whole edge.
+    /// </summary>
+    private string? Tracking()
+    {
+        if (Continuous == null || _edge == null) return null;
+        foreach (var direction in _edge is "left" or "right" ? UpDown : LeftRight)
+        {
+            var key = TouchpadGestures.Key($"edge-{_edge}-{direction}");
+            if (Active.Contains(key) && Continuous(key)) return key;
+        }
+
+        return null;
+    }
+
+    private static readonly string[] UpDown = ["up", "down"], LeftRight = ["left", "right"];
+
+    /// <summary>
+    /// How far along its edge the finger is, 0 to 1, counting from the end that should read as 0:
+    /// the left end of a horizontal edge, the bottom end of a vertical one (Y grows downward).
+    /// </summary>
+    private double Along((double X, double Y) point)
+    {
+        var raw = _edge is "left" or "right" ? 1 - point.Y : point.X / Aspect;
+        return Math.Clamp((raw - EdgeMargin) / (1 - 2 * EdgeMargin), 0, 1);
+    }
 
     private bool HasCircles => Active.Contains(TouchpadGestures.Key("circle-cw")) || Active.Contains(TouchpadGestures.Key("circle-ccw"));
 

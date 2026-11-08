@@ -316,6 +316,9 @@ public sealed class ActionRunner
                 case ScrollAction s:
                     InputSynth.Scroll(s.Amount, s.Horizontal);
                     break;
+                case VolumeAction:
+                    // Nothing here says where the finger is; DeviceManager drives an edge slide's volume.
+                    break;
                 case LaunchAction launch:
                     Launch(launch);
                     break;

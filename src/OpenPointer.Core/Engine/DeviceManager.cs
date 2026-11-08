@@ -159,6 +159,9 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             var settings = TouchpadSettings;
             _recognizer.CornersNeedHold = settings.CornersNeedHold;
             _recognizer.Active = ActiveGestures(settings);
+            _sliders = SliderGestures();
+            // The default playback device may have changed since the last touch.
+            if (_sliders.Count > 0) SystemVolume.Invalidate();
         };
         _recognizer.PointerLock += on =>
         {
@@ -172,6 +175,12 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         {
             var touch = _touchId;
             QueueAction(() => OnTouchpadGesture(key, touch));
+        };
+        _recognizer.Continuous = key => _sliders.Contains(key);
+        _recognizer.Sliding += (key, along) =>
+        {
+            var touch = _touchId;
+            QueueAction(() => OnTouchpadSlide(key, along, touch));
         };
         try
         {
@@ -202,6 +211,52 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     internal static bool MayRepeat(ActionSpec action, int count, long sinceLast) =>
         count == 0 || action is (KeysAction or ScrollAction) && count < MaxRepeatsPerTouch && sinceLast >= RepeatIntervalMs;
 
+    /// <summary>Edge slides whose action tracks the finger, resolved once per touch.</summary>
+    private HashSet<string> _sliders = [];
+
+    private (int Touch, float Percent) _slid = (-1, -1);
+
+    /// <summary>A volume this close to what was last written is not worth another write.</summary>
+    private const float VolumeStep = 0.4f;
+
+    private HashSet<string> SliderGestures()
+    {
+        var config = _config.Current;
+        var context = FocusTracker.Snapshot();
+        return _recognizer.Active
+            .Where(key => ContextMatcher.ResolveButton(config, context, key) is VolumeAction)
+            .ToHashSet();
+    }
+
+    /// <summary>
+    /// A finger sliding along an edge sets the volume from where it is, so one slide from end to end
+    /// covers the whole range in either direction. Unlike the volume keys this is not stepped: the
+    /// level follows the finger, and both directions of the edge may hold the same action.
+    /// </summary>
+    private void OnTouchpadSlide(string key, double along, int touch)
+    {
+        if (_touchpadMouse == null || TouchpadSettings.Owner(key) != null) return;
+        if (ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key) is not VolumeAction volume) return;
+        var percent = (float)(along * 100);
+        var started = _slid.Touch != touch;
+        if (!started && Math.Abs(percent - _slid.Percent) < VolumeStep) return;
+        _slid = (touch, percent);
+        if (started)
+        {
+            LogPress(GestureLabel(key), 1, volume);
+            // Windows only shows the volume overlay for a key, and once up it follows the level: one
+            // press puts it on screen, and the 2% it moved is overwritten by the finger's own value.
+            if (volume.Osd) InputSynth.Tap("volume_up");
+            TouchpadGestureFired?.Invoke(key);
+        }
+
+        SystemVolume.Write(percent, unmute: started);
+    }
+
+    private static string GestureLabel(string key) => TouchpadGestures.Find(key) is { } gesture
+        ? $"Touchpad {gesture.Group.ToLowerInvariant()}: {gesture.Label.ToLowerInvariant()}"
+        : key;
+
     private void OnTouchpadGesture(string key, int touch)
     {
         if (_touchpadMouse is not { } mouse || TouchpadSettings.Owner(key) != null) return;
@@ -214,7 +269,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         var (count, last) = _firedInTouch.Keys.GetValueOrDefault(key);
         if (!MayRepeat(action, count, now - last)) return;
         _firedInTouch.Keys[key] = (count + 1, now);
-        LogPress(TouchpadGestures.Find(key) is { } gesture ? $"Touchpad {gesture.Group.ToLowerInvariant()}: {gesture.Label.ToLowerInvariant()}" : key, 1, action);
+        LogPress(GestureLabel(key), 1, action);
         Runner.Fire(mouse, action);
         TouchpadGestureFired?.Invoke(key);
     }

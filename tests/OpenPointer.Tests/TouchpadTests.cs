@@ -62,6 +62,51 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void AnEdgeWhoseActionTracksTheFingerReportsPositionInsteadOfStepping()
+    {
+        var (recognizer, fired, locks) = Create("edge-bottom-left", "edge-bottom-right");
+        var slid = Track(recognizer, "edge-bottom-right");
+        Play(recognizer, Line((0.02, 0.98), (0.98, 0.98)));
+        Assert.Empty(fired);
+        Assert.All(slid, s => Assert.Equal("edge-bottom-right", s.Key));
+        Assert.True(slid.Count > 10, $"one slide should report many positions, got {slid.Count}");
+        Assert.True(slid[0].Along < 0.1, $"a slide from the left end starts near 0, got {slid[0].Along}");
+        Assert.Equal(1, slid[^1].Along, 3);
+        Assert.Equal([true, false], locks);
+    }
+
+    [Fact]
+    public void TheSameSliderRunsWhicheverWayTheFingerGoes()
+    {
+        var (recognizer, fired, _) = Create("edge-bottom-left", "edge-bottom-right");
+        var slid = Track(recognizer, "edge-bottom-right");
+        Play(recognizer, Line((0.98, 0.98), (0.02, 0.98)));
+        Assert.Empty(fired);
+        Assert.All(slid, s => Assert.Equal("edge-bottom-right", s.Key));
+        Assert.True(slid[0].Along > 0.9, $"a slide from the right end starts near 1, got {slid[0].Along}");
+        Assert.Equal(0, slid[^1].Along, 3);
+    }
+
+    [Fact]
+    public void AnEdgeThatDoesNotTrackTheFingerStillSteps()
+    {
+        var (recognizer, fired, _) = Create("edge-bottom-left", "edge-bottom-right");
+        var slid = Track(recognizer, "edge-top-left"); // tracked, but not this edge
+        Play(recognizer, Line((0.02, 0.98), (0.98, 0.98)));
+        Assert.Empty(slid);
+        Assert.True(fired.Count >= 5);
+    }
+
+    /// <summary>Collects reported slide positions, with one gesture set to track the finger.</summary>
+    private static List<(string Key, double Along)> Track(TouchpadRecognizer recognizer, string continuous)
+    {
+        var slid = new List<(string Key, double Along)>();
+        recognizer.Continuous = key => key == TouchpadGestures.Key(continuous);
+        recognizer.Sliding += (key, along) => slid.Add((key[TouchpadGestures.Prefix.Length..], along));
+        return slid;
+    }
+
+    [Fact]
     public void MovingAwayFromTheEdgeIsAnOrdinaryPointerMove()
     {
         var (recognizer, fired, locks) = Create("edge-left-down");
