@@ -308,7 +308,9 @@ internal sealed class TouchpadRecognizer
                 FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
 
-        if (!_fired && _maxFingers >= 2)
+        // Two fingers are Windows' own scrolling and right click, which come to nothing here by
+        // design and would fill the log; three or more is where OpenPointer's gestures live.
+        if (!_fired && _maxFingers >= 3)
         {
             Missed?.Invoke($"{_maxFingers} fingers ({_maxContacts} reported), {_mode}, {tick - _start} ms " +
                            $"({_fullTick - _start} ms with all of them down), {Distance(_centroidFull, _centroidStart):F3} pad heights of travel" +
