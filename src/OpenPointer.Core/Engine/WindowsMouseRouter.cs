@@ -33,8 +33,11 @@ internal abstract record WindowsMouseEvent(ConnectedMouse Mouse)
 internal sealed class WindowsMouseRouter(Func<ushort, WindowsButtonBinding?> resolve, Action<WindowsMouseEvent> dispatch)
 {
     private readonly Dictionary<ushort, WindowsButtonBinding?> _held = [];
+
+    /// <summary>Primary and secondary presses swallowed, by message, with when they were swallowed.</summary>
+    private readonly Dictionary<int, long> _swallowed = [];
     private int _anchorX, _anchorY;
-    private long _holdUntil;
+    private long _holdUntil, _suppressClicksUntil;
 
     /// <summary>
     /// Freezes the pointer until the given tick while a one-finger touchpad gesture owns the finger.
@@ -43,10 +46,34 @@ internal sealed class WindowsMouseRouter(Func<ushort, WindowsButtonBinding?> res
     /// </summary>
     public void HoldPointerUntil(long tick) => Interlocked.Exchange(ref _holdUntil, tick);
 
+    /// <summary>
+    /// Swallows the clicks Windows makes from the pad's own press until the given tick, while fingers
+    /// rest on a touchpad whose press with that many fingers is a gesture. Extended frame by frame
+    /// like <see cref="HoldPointerUntil"/>, so clicking works again shortly after touchpad input stops.
+    /// </summary>
+    public void SuppressClicksUntil(long tick) => Interlocked.Exchange(ref _suppressClicksUntil, tick);
+
+    /// <summary>A swallowed press whose release never arrived is forgotten after this long.</summary>
+    private const long SwallowedPressMs = 3000;
+
     public bool Process(int message, uint data, int x, int y, uint flags = 0, nint extraInfo = 0)
     {
         // Never feed synthetic actions back into the remapper, including other apps' injected input.
         if ((flags & 3) != 0 || extraInfo == InputSynth.Signature) return false;
+        // Primary and secondary clicks stay native, except the one the pad makes under fingers whose
+        // press is a gesture. The release is swallowed only if its press was, so no app is left
+        // holding a button down.
+        if (message is 0x0201 or 0x0202 or 0x0204 or 0x0205)
+        {
+            var pressed = message is 0x0201 or 0x0204;
+            var now = Environment.TickCount64;
+            if (!pressed)
+                return _swallowed.Remove(message - 1, out var at) && now - at < SwallowedPressMs;
+            if (now >= Interlocked.Read(ref _suppressClicksUntil)) return false;
+            _swallowed[message] = now;
+            return true;
+        }
+
         if (message == 0x0200)
         {
             if (Environment.TickCount64 < Interlocked.Read(ref _holdUntil)) return true;

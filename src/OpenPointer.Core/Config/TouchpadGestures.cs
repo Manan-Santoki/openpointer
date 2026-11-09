@@ -44,6 +44,7 @@ public static class TouchpadGestures
         new(Key($"{count}-left"), group, "Swipe left", $"{count} fingers"),
         new(Key($"{count}-right"), group, "Swipe right", $"{count} fingers"),
         new(Key($"{count}-tap"), group, "Tap", $"{count} fingers"),
+        new(Key($"{count}-click"), group, "Click", $"{count} fingers, pressing the pad"),
     ];
 
     /// <summary>Corner zones as fractions of the pad's width and height; edge bands in pad heights.</summary>
@@ -82,6 +83,9 @@ public sealed record WindowsTouchpadSettings(bool TapToClick, int ThreeSwipe, in
     public string? Owner(string key)
     {
         var name = key[TouchpadGestures.Prefix.Length..];
+        // Windows has a setting for multi-finger taps and for swipes, but none for pressing the pad:
+        // it just clicks, and a gesture on the press takes that click over.
+        if (name.EndsWith("-click", StringComparison.Ordinal)) return null;
         var swipe = name.EndsWith("-tap") ? 0 : 1;
         return name[0] switch
         {

@@ -94,6 +94,80 @@ public sealed class ActionRunner
         public MouseButtonKind Button { get; } = button;
     }
 
+    /// <summary>
+    /// A running autoscroll. The source reports where it is relative to the press, in pad or screen
+    /// heights, and a timer turns that into a steady stream of wheel notches: direction from the
+    /// offset, speed from its length. Nothing is sent while it stays inside the threshold, so a press
+    /// that never really moves can still be let go as a plain click.
+    /// </summary>
+    private sealed class HeldAutoScroll : Held, IDisposable
+    {
+        private const int TickMs = 30;
+
+        /// <summary>
+        /// An offset this old is stale and scrolling stops. The source refreshes it on every frame of
+        /// input, so a touchpad that stops reporting mid-hold cannot leave the wheel turning.
+        /// </summary>
+        private const long StaleMs = 300;
+
+        private readonly object _sync = new();
+        private readonly Timer _timer;
+        private double _x, _y, _carryX, _carryY;
+        private long _at;
+        private volatile bool _scrolled;
+        private bool _stopped;
+
+        public HeldAutoScroll(AutoScrollAction action)
+        {
+            Action = action;
+            _timer = new Timer(_ => Tick(), null, TickMs, TickMs);
+        }
+
+        public AutoScrollAction Action { get; }
+
+        /// <summary>Whether it ever scrolled. One that never did is a click, not a drag.</summary>
+        public bool Scrolled => _scrolled;
+
+        public void Offset(double x, double y)
+        {
+            lock (_sync)
+            {
+                (_x, _y) = (x, y);
+                _at = Environment.TickCount64;
+            }
+        }
+
+        private void Tick()
+        {
+            lock (_sync)
+            {
+                if (_stopped || Environment.TickCount64 - _at > StaleMs) return;
+                if (!Action.Engaged(_x, _y)) return;
+                _scrolled = true;
+                var (up, right) = Action.Notches(_x, _y, TickMs / 1000.0);
+                _carryY += up;
+                _carryX += right;
+                // Whole notches go out; the rest waits for the next tick, so slow scrolling stays smooth.
+                var notchesUp = (int)_carryY;
+                var notchesRight = (int)_carryX;
+                _carryY -= notchesUp;
+                _carryX -= notchesRight;
+                try
+                {
+                    if (notchesUp != 0) InputSynth.Scroll(notchesUp, horizontal: false);
+                    if (notchesRight != 0) InputSynth.Scroll(notchesRight, horizontal: true);
+                }
+                catch (Exception ex) { Log.Error("Autoscroll", ex); }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_sync) _stopped = true;
+            _timer.Dispose();
+        }
+    }
+
     private sealed class HeldGesture(GestureAction gesture) : Held
     {
         public GestureAction Gesture { get; } = gesture;
@@ -172,6 +246,9 @@ public sealed class ActionRunner
                     InputSynth.Scroll(scroll.Amount, scroll.Horizontal);
                     held = new HeldRepeat(new Repeater(() => InputSynth.Scroll(scroll.Amount, scroll.Horizontal)));
                     break;
+                case AutoScrollAction autoScroll:
+                    held = new HeldAutoScroll(autoScroll);
+                    break;
                 case MouseAction m:
                     InputSynth.MouseButton(m.Button, down: true);
                     held = new HeldMouse(m.Button);
@@ -229,6 +306,16 @@ public sealed class ActionRunner
                 case HeldDpiShift shift:
                     _ = _devices.SetDpiAsync(mouse, shift.Restore, persist: false);
                     break;
+                case HeldAutoScroll autoScroll:
+                    autoScroll.Dispose();
+                    // It never scrolled, so the press was a click after all.
+                    if (!cancel && !autoScroll.Scrolled && autoScroll.Action.Click is { } click)
+                    {
+                        InputSynth.MouseButton(click, down: true);
+                        InputSynth.MouseButton(click, down: false);
+                    }
+
+                    break;
                 case HeldRing ring:
                     Ring?.Hide();
                     if (!cancel && ring.Selected >= 0 && Environment.TickCount64 - ring.Started >= RingClickMs) Fire(mouse, ring.Ring.Items[ring.Selected].Action);
@@ -239,6 +326,16 @@ public sealed class ActionRunner
         {
             Failed?.Invoke(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Points a running autoscroll: how far the source is from where it was pressed, in pad or screen
+    /// heights. Ignored when that control is not holding one.
+    /// </summary>
+    public void AutoScroll(ConnectedMouse mouse, ushort cid, double x, double y)
+    {
+        lock (_sync)
+            if (_held.TryGetValue((mouse, cid), out var held) && held is HeldAutoScroll autoScroll) autoScroll.Offset(x, y);
     }
 
     /// <summary>Accumulates raw movement for gestures in progress on this device.</summary>
@@ -318,6 +415,11 @@ public sealed class ActionRunner
                     break;
                 case VolumeAction:
                     // Nothing here says where the finger is; DeviceManager drives an edge slide's volume.
+                    break;
+                case AutoScrollAction { Click: { } click }:
+                    // Nothing is being held, so there is nothing to aim: just click.
+                    InputSynth.MouseButton(click, down: true);
+                    InputSynth.MouseButton(click, down: false);
                     break;
                 case LaunchAction launch:
                     Launch(launch);

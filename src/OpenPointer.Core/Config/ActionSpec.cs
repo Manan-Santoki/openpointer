@@ -16,6 +16,7 @@ namespace OpenPointer.Config;
 [JsonDerivedType(typeof(ActionRingAction), "ring")]
 [JsonDerivedType(typeof(DpiAction), "dpi")]
 [JsonDerivedType(typeof(VolumeAction), "volume")]
+[JsonDerivedType(typeof(AutoScrollAction), "autoscroll")]
 [JsonDerivedType(typeof(WheelModeAction), "wheelMode")]
 [JsonDerivedType(typeof(SwitchHostAction), "switchHost")]
 public abstract record ActionSpec
@@ -82,6 +83,44 @@ public sealed record ScrollAction(int Amount, bool Horizontal = false) : ActionS
     public override string Describe() => Horizontal
         ? Amount > 0 ? "Scroll right" : "Scroll left"
         : Amount > 0 ? "Scroll up" : "Scroll down";
+}
+
+/// <summary>
+/// Scrolls while held, in the direction the source has moved from where it was pressed and faster the
+/// further it is from there, like holding a middle button and dragging. Let go without ever moving
+/// that far and it clicks <see cref="Click"/> instead, so a quick press is still a middle click.
+/// </summary>
+public sealed record AutoScrollAction : ActionSpec
+{
+    /// <summary>Clicked when the hold ends without having scrolled; null to never click.</summary>
+    public MouseButtonKind? Click { get; init; } = MouseButtonKind.Middle;
+
+    /// <summary>How far from the press scrolling starts, in pad heights.</summary>
+    public double Threshold { get; init; } = 0.05;
+
+    /// <summary>Wheel notches a second at one pad height past the threshold.</summary>
+    public double Speed { get; init; } = 60;
+
+    /// <summary>Scroll sideways too, not only up and down.</summary>
+    public bool Horizontal { get; init; } = true;
+
+    /// <summary>Whether this far from the press is far enough to scroll rather than click.</summary>
+    public bool Engaged(double x, double y) => Math.Sqrt(x * x + y * y) > Threshold;
+
+    /// <summary>
+    /// Wheel notches for an offset from the press over a span of seconds: the direction is the
+    /// offset's, the speed is how far past the threshold it reaches. Y grows downward both on a pad
+    /// and on screen, so scrolling up is positive.
+    /// </summary>
+    public (double Up, double Right) Notches(double x, double y, double seconds)
+    {
+        var distance = Math.Sqrt(x * x + y * y);
+        if (distance <= Threshold) return (0, 0);
+        var notches = (distance - Threshold) * Speed * seconds;
+        return (-y / distance * notches, Horizontal ? x / distance * notches : 0);
+    }
+
+    public override string Describe() => "Autoscroll";
 }
 
 /// <summary>Starts a program, opens a file or folder, or opens a URL.</summary>

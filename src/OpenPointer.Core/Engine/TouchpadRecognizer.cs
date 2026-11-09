@@ -26,12 +26,14 @@ internal sealed class TouchpadRecognizer
     internal const double MinCircle = 0.2, MaxCircleStretch = 2.5, HeadingStep = 0.012;
     internal const int TapMs = 250, HoldMs = 450, SwipeInMs = 350;
 
-    private enum Mode { Undecided, Edge, Circle, Done, Ignored }
+    private enum Mode { Undecided, Edge, Circle, Hold, Done, Ignored }
 
     private Mode _mode;
     private long _start;
     private int _maxFingers;
-    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid;
+    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _holdAnchor, _holdOffset;
+    private string? _holdKey;
+    private int _holdFingers;
     private double _heading, _turn;
     private bool _hasHeading, _locked;
     private (double MinX, double MinY, double MaxX, double MaxY) _box;
@@ -57,6 +59,19 @@ internal sealed class TouchpadRecognizer
 
     /// <summary>Tells whether a gesture's action tracks the finger instead of firing step by step.</summary>
     public Func<string, bool>? Continuous { get; set; }
+
+    /// <summary>
+    /// Raised when the pad is pressed with enough fingers that the press itself is a gesture. It lasts
+    /// while the pad stays down: <see cref="Holding"/> then follows the fingers and
+    /// <see cref="Released"/> ends it, and nothing else fires during the same touch.
+    /// </summary>
+    public event Action<string>? Pressed;
+
+    /// <summary>How far the fingers have travelled since the press, in pad heights.</summary>
+    public event Action<string, double, double>? Holding;
+
+    /// <summary>Raised when a held gesture's pad press ends, or the fingers leave while it is down.</summary>
+    public event Action<string>? Released;
 
     /// <summary>Raised when a one-finger gesture takes over, so the pointer stops following the finger.</summary>
     public event Action<bool>? PointerLock;
@@ -90,7 +105,14 @@ internal sealed class TouchpadRecognizer
         }
 
         // Palms and accidental contacts never trigger anything.
-        if (touching.Any(c => !c.Confident) || buttonDown && !_locked) _mode = Mode.Ignored;
+        if (touching.Any(c => !c.Confident)) _mode = Mode.Ignored;
+        else if (buttonDown && !_locked && _mode != Mode.Hold)
+        {
+            // Pressing the pad is a click, not a gesture, unless pressing it with these fingers is one.
+            if (ClickGesture(touching.Count) is { } click) StartHold(click, centroid);
+            else _mode = Mode.Ignored;
+        }
+
         if (touching.Count > _maxFingers)
         {
             _maxFingers = touching.Count;
@@ -98,6 +120,13 @@ internal sealed class TouchpadRecognizer
             if (_maxFingers > 1 && _mode is Mode.Edge or Mode.Circle) _mode = Mode.Ignored;
         }
         _centroid = centroid;
+        if (_mode == Mode.Hold)
+        {
+            if (buttonDown) Hold(touching.Count, centroid);
+            else EndHold();
+            return;
+        }
+
         if (_mode is Mode.Done or Mode.Ignored) return;
 
         if (_maxFingers == 1) OneFinger(points[0], tick);
@@ -217,6 +246,8 @@ internal sealed class TouchpadRecognizer
 
     private void End(long tick)
     {
+        // The fingers left while the pad was still reported down.
+        if (_mode == Mode.Hold) EndHold();
         var quick = tick - _start <= TapMs;
         if (_mode == Mode.Undecided && quick)
         {
@@ -227,6 +258,47 @@ internal sealed class TouchpadRecognizer
         if (_locked) Lock(false);
         _maxFingers = 0;
         _mode = Mode.Undecided;
+    }
+
+    /// <summary>The gesture for pressing the pad with this many fingers, if it has an action.</summary>
+    private string? ClickGesture(int fingers)
+    {
+        if (fingers < 2) return null;
+        var key = TouchpadGestures.Key($"{fingers}-click");
+        return Active.Contains(key) ? key : null;
+    }
+
+    private void StartHold(string key, (double X, double Y) centroid)
+    {
+        _mode = Mode.Hold;
+        _holdKey = key;
+        _holdAnchor = centroid;
+        _holdOffset = (0, 0);
+        _holdFingers = 0; // the first frame re-anchors, so the offset starts at nothing
+        Lock(true);
+        Pressed?.Invoke(key);
+    }
+
+    private void Hold(int fingers, (double X, double Y) centroid)
+    {
+        if (_holdKey == null) return;
+        if (fingers != _holdFingers)
+        {
+            // A finger joining or leaving moves the centroid on its own; keep the offset continuous.
+            _holdAnchor = (centroid.X - _holdOffset.X, centroid.Y - _holdOffset.Y);
+            _holdFingers = fingers;
+        }
+
+        _holdOffset = (centroid.X - _holdAnchor.X, centroid.Y - _holdAnchor.Y);
+        Holding?.Invoke(_holdKey, _holdOffset.X, _holdOffset.Y);
+    }
+
+    private void EndHold()
+    {
+        var key = _holdKey;
+        _holdKey = null;
+        _mode = Mode.Done; // one gesture per touch: the press had its turn
+        if (key != null) Released?.Invoke(key);
     }
 
     private string? Corner((double X, double Y) p)

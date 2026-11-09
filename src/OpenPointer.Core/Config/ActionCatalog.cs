@@ -17,6 +17,7 @@ public static class ActionCatalog
             new("Right click", new MouseAction(MouseButtonKind.Right)),
             new("Scroll left", new ScrollAction(-1, Horizontal: true)),
             new("Scroll right", new ScrollAction(1, Horizontal: true)),
+            new("Autoscroll (hold and aim)", new AutoScrollAction()),
         ]),
         new("Windows",
         [

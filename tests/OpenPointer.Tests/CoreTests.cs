@@ -234,6 +234,30 @@ public class RingTests
     }
 
     [Fact]
+    public void AutoscrollRoundTripsThroughConfigAndAimsWhereTheFingersWent()
+    {
+        var config = new AppConfig { Profiles = [new Profile { Buttons = { ["touchpad:3-click"] = new AutoScrollAction() } }] };
+        var json = ConfigStore.Serialize(config);
+        Assert.Contains("\"type\": \"autoscroll\"", json);
+        var action = Assert.IsType<AutoScrollAction>(ConfigStore.Parse(json).DefaultProfile.Buttons["touchpad:3-click"]);
+        Assert.Equal(MouseButtonKind.Middle, action.Click);
+
+        // Inside the threshold nothing scrolls, so a press that stays put is let go as a click.
+        Assert.False(action.Engaged(0.03, 0));
+        Assert.Equal((0, 0), action.Notches(0.03, 0, 1));
+        // A quarter of a pad height past it, straight down the pad: scrolls down, and not sideways.
+        var (up, right) = action.Notches(0, 0.3, 1);
+        Assert.Equal(-15, up, 3);
+        Assert.Equal(0, right, 3);
+        // Twice as far past the threshold scrolls twice as fast, and half the time half as far.
+        Assert.Equal(up * 2, action.Notches(0, 0.55, 1).Up, 3);
+        Assert.Equal(up / 2, action.Notches(0, 0.3, 0.5).Up, 3);
+        // Sideways only where it is wanted.
+        Assert.True(action.Notches(0.3, 0, 1).Right > 0);
+        Assert.Equal(0, (action with { Horizontal = false }).Notches(0.3, 0, 1).Right);
+    }
+
+    [Fact]
     public void RingRoundTripsThroughConfig()
     {
         var config = new AppConfig { Profiles = [new Profile { Buttons = { ["back"] = ActionRingAction.Defaults } }] };

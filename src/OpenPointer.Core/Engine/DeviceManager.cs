@@ -149,7 +149,13 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         {
             TouchpadFrame?.Invoke(frame);
             _recognizer.Feed(frame.Contacts, frame.Tick, frame.ButtonDown);
-            if (_pointerHeld) _router?.HoldPointerUntil(Environment.TickCount64 + 250);
+            var now = Environment.TickCount64;
+            if (_pointerHeld) _router?.HoldPointerUntil(now + 250);
+            // Windows clicks when the pad is pressed, whatever rests on it. Where that press is a
+            // gesture, the click is OpenPointer's, so it is swallowed from the moment those fingers
+            // land: the click can reach the hook before the touch frame that explains it.
+            if (_clickFingers.Count > 0 && _clickFingers.Contains(frame.Contacts.Count(c => c.Touching)))
+                _router?.SuppressClicksUntil(now + 250);
         };
         _recognizer.TouchStarted += () =>
         {
@@ -160,6 +166,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             _recognizer.CornersNeedHold = settings.CornersNeedHold;
             _recognizer.Active = ActiveGestures(settings);
             _sliders = SliderGestures();
+            _clickFingers = ClickGestures();
             // The default playback device may have changed since the last touch.
             if (_sliders.Count > 0) SystemVolume.Invalidate();
         };
@@ -178,6 +185,12 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             QueueAction(() => OnTouchpadGesture(key, touch));
         };
         _recognizer.Continuous = key => _sliders.Contains(key);
+        _recognizer.Pressed += key => QueueAction(() => OnTouchpadPressed(key));
+        _recognizer.Holding += (_, x, y) =>
+        {
+            if (_touchpadMouse is { } mouse) Runner.AutoScroll(mouse, TouchpadHoldCid, x, y);
+        };
+        _recognizer.Released += _ => QueueAction(OnTouchpadReleased);
         _recognizer.Sliding += (key, along) =>
         {
             var touch = _touchId;
@@ -214,6 +227,40 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
 
     /// <summary>Edge slides whose action tracks the finger, resolved once per touch.</summary>
     private HashSet<string> _sliders = [];
+
+    /// <summary>Finger counts whose pad press is a gesture, resolved once per touch.</summary>
+    private HashSet<int> _clickFingers = [];
+
+    /// <summary>
+    /// Stands in for a control id, so a gesture held down can use the same press and release path as
+    /// a mouse button. It is outside the range of real HID++ control ids.
+    /// </summary>
+    private const ushort TouchpadHoldCid = 0xFF01;
+
+    private HashSet<int> ClickGestures() => Enumerable.Range(2, 4)
+        .Where(fingers => _recognizer.Active.Contains(TouchpadGestures.Key($"{fingers}-click")))
+        .ToHashSet();
+
+    /// <summary>
+    /// The pad was pressed with enough fingers to be a gesture of its own. The action goes down now
+    /// and comes up when the press ends, so it can hold a button, a key or an autoscroll.
+    /// </summary>
+    private void OnTouchpadPressed(string key)
+    {
+        if (_touchpadMouse is not { } mouse || TouchpadSettings.Owner(key) != null) return;
+        var action = ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key);
+        if (action is NativeAction or NoneAction) return;
+        LogPress(GestureLabel(key), 1, action);
+        // Nothing should still be held here, but a hold whose release was never seen would leak.
+        Runner.Release(mouse, TouchpadHoldCid, cancel: true);
+        Runner.Press(mouse, TouchpadHoldCid, action);
+        TouchpadGestureFired?.Invoke(key);
+    }
+
+    private void OnTouchpadReleased()
+    {
+        if (_touchpadMouse is { } mouse) Runner.Release(mouse, TouchpadHoldCid);
+    }
 
     private (int Touch, float Percent, long Osd) _slid = (-1, -1, 0);
 

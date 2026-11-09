@@ -107,6 +107,71 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void PressingThePadWithThreeFingersHoldsAGestureAndFollowsTheFingers()
+    {
+        var (recognizer, fired, locks) = Create("3-click");
+        var (pressed, released, offsets) = Watch(recognizer);
+        long tick = 1000;
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10);
+        for (var i = 0; i <= 10; i++) recognizer.Feed(Contacts(Three(0.5 + i * 0.02)), tick += 10, buttonDown: true);
+        recognizer.Feed(Contacts(Three(0.7)), tick += 10); // pad let go, fingers still resting
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(["3-click"], pressed);
+        Assert.Equal(["3-click"], released);
+        Assert.Empty(fired);
+        Assert.Equal([true, false], locks);
+        Assert.True(offsets.Count >= 10, $"a held press should follow the fingers, got {offsets.Count} reports");
+        Assert.Equal(0, offsets[0].Y, 3); // the press itself is the origin
+        Assert.True(offsets[^1].Y > 0.15, $"sliding down the pad should grow the offset, got {offsets[^1].Y}");
+        Assert.All(offsets, o => Assert.Equal(0, o.X, 3));
+    }
+
+    [Fact]
+    public void AQuickThreeFingerTapIsNotAPadPress()
+    {
+        var (recognizer, fired, _) = Create("3-tap", "3-click");
+        var (pressed, released, _) = Watch(recognizer);
+        Play(recognizer, [Three(0.5), Three(0.5)]);
+        Assert.Equal(["3-tap"], fired);
+        Assert.Empty(pressed);
+
+        // The same three fingers with the pad pressed are the click, and the tap stays out of it.
+        recognizer.Feed(Contacts(Three(0.5)), 5000, buttonDown: true);
+        recognizer.Feed([], 5020);
+        Assert.Equal(["3-tap"], fired);
+        Assert.Equal(["3-click"], pressed);
+        Assert.Equal(["3-click"], released);
+    }
+
+    [Fact]
+    public void PressingThePadWithFingersThatHaveNoGestureIsStillJustAClick()
+    {
+        var (recognizer, fired, locks) = Create("3-click", "3-tap");
+        var (pressed, _, _) = Watch(recognizer);
+        // Four fingers: "4-click" has no action here, so Windows' own click is all that happens.
+        recognizer.Feed(Contacts([(0.3, 0.5), (0.4, 0.5), (0.5, 0.5), (0.6, 0.5)]), 1000, buttonDown: true);
+        recognizer.Feed([], 1020);
+        Assert.Empty(pressed);
+        Assert.Empty(fired);
+        Assert.Empty(locks);
+    }
+
+    private static (List<string> Pressed, List<string> Released, List<(double X, double Y)> Offsets) Watch(TouchpadRecognizer recognizer)
+    {
+        List<string> pressed = [], released = [];
+        List<(double X, double Y)> offsets = [];
+        recognizer.Pressed += key => pressed.Add(key[TouchpadGestures.Prefix.Length..]);
+        recognizer.Released += key => released.Add(key[TouchpadGestures.Prefix.Length..]);
+        recognizer.Holding += (_, x, y) => offsets.Add((x, y));
+        return (pressed, released, offsets);
+    }
+
+    private static List<TouchContact> Contacts(IEnumerable<(double X, double Y)> fingers) =>
+        fingers.Select((p, i) => new TouchContact(i, p.X, p.Y, true, true)).ToList();
+
+    private static (double X, double Y)[] Three(double y) => [(0.4, y), (0.5, y), (0.6, y)];
+
+    [Fact]
     public void MovingAwayFromTheEdgeIsAnOrdinaryPointerMove()
     {
         var (recognizer, fired, locks) = Create("edge-left-down");
@@ -205,6 +270,21 @@ public class WindowsTouchpadSettingsTests
     }
 }
 
+public class PadPressOwnershipTests
+{
+    [Fact]
+    public void WindowsOwnsMultiFingerTapsAndSwipesButNeverAPadPress()
+    {
+        // Windows' three- and four-finger swipes and taps are all set to something here.
+        var settings = new WindowsTouchpadSettings(TapToClick: true, ThreeSwipe: 1, FourSwipe: 2, ThreeTap: 1, FourTap: 2);
+        Assert.NotNull(settings.Owner(TouchpadGestures.Key("3-left")));
+        Assert.NotNull(settings.Owner(TouchpadGestures.Key("3-tap")));
+        // Pressing the pad with three fingers is no Windows setting at all, whatever those say.
+        Assert.Null(settings.Owner(TouchpadGestures.Key("3-click")));
+        Assert.Null(settings.Owner(TouchpadGestures.Key("4-click")));
+    }
+}
+
 public class RunawayGuardTests
 {
     [Fact]
@@ -230,6 +310,23 @@ public class RunawayGuardTests
         Assert.True(DeviceManager.MayRepeat(volume, 1, DeviceManager.RepeatIntervalMs));
         Assert.False(DeviceManager.MayRepeat(volume, 1, DeviceManager.RepeatIntervalMs - 1));
         Assert.False(DeviceManager.MayRepeat(volume, DeviceManager.MaxRepeatsPerTouch, 10_000));
+    }
+
+    [Fact]
+    public void ThePadsOwnClickIsSwallowedOnlyWhileItsPressIsAGesture()
+    {
+        var router = new WindowsMouseRouter(_ => null, _ => { });
+        Assert.False(router.Process(0x0201, 0, 0, 0)); // an ordinary click is never touched
+        Assert.False(router.Process(0x0202, 0, 0, 0));
+        router.SuppressClicksUntil(Environment.TickCount64 + 10_000);
+        Assert.False(router.Process(0x0201, 0, 0, 0, flags: 1)); // injected clicks always pass
+        Assert.True(router.Process(0x0201, 0, 0, 0));
+        Assert.True(router.Process(0x0202, 0, 0, 0)); // the release of a swallowed press goes with it
+        Assert.True(router.Process(0x0204, 0, 0, 0)); // a pad can click secondary with two fingers
+        Assert.True(router.Process(0x0205, 0, 0, 0));
+        router.SuppressClicksUntil(0);
+        Assert.False(router.Process(0x0201, 0, 0, 0));
+        Assert.False(router.Process(0x0202, 0, 0, 0)); // no swallowed press of ours to match
     }
 
     [Fact]
