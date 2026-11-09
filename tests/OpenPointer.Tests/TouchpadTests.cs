@@ -125,6 +125,19 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void AThreeFingerTapFiresEvenWhenTheFingersLeaveOneAtATime()
+    {
+        var (recognizer, fired, _) = Create("3-tap");
+        long tick = 1000;
+        for (var i = 0; i < 8; i++) recognizer.Feed(Contacts(Three(0.5)), tick += 10);
+        // They leave one at a time, which drags the centroid a sixth of the pad across on its own.
+        recognizer.Feed(Contacts([(0.4, 0.5), (0.5, 0.5)]), tick += 10);
+        recognizer.Feed(Contacts([(0.4, 0.5)]), tick += 10);
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(["3-tap"], fired);
+    }
+
+    [Fact]
     public void AThreeFingerTapMayBeSlowerAndSloppierThanAOneFingerOne()
     {
         var (recognizer, fired, _) = Create("3-tap", "3-up", "corner-top-left");

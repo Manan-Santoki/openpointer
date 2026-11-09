@@ -28,12 +28,12 @@ internal sealed class TouchpadRecognizer
 
     /// <summary>
     /// A tap with several fingers is given longer than a one-finger tap, and a wider wobble than
-    /// <see cref="Still"/>: fingers land and leave a few milliseconds apart and roll as they do, so
-    /// the strictness that suits one finger makes three feel unreliable. Both stay well short of
-    /// <see cref="MultiSwipe"/>, so a swipe is still a swipe.
+    /// <see cref="Still"/>: fingers land a few milliseconds apart and roll while they settle, so the
+    /// strictness that suits one finger makes three feel unreliable. Both are measured over the part
+    /// of the touch with every finger down, and stay well short of <see cref="MultiSwipe"/>.
     /// </summary>
     internal const int MultiTapMs = 400;
-    internal const double MultiTapWobble = Still * 4;
+    internal const double MultiTapWobble = Still * 3;
 
     /// <summary>
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad
@@ -48,7 +48,8 @@ internal sealed class TouchpadRecognizer
     private Mode _mode;
     private long _start;
     private int _maxFingers;
-    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _holdAnchor, _holdOffset;
+    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset;
+    private long _fullTick;
     private string? _holdKey;
     private int _holdFingers;
     private double _heading, _turn;
@@ -115,7 +116,8 @@ internal sealed class TouchpadRecognizer
             _start = tick;
             _mode = Mode.Undecided;
             _first = _last = _anchor = points[0];
-            _centroidStart = _centroid = centroid;
+            _centroidStart = _centroid = _centroidFull = centroid;
+            _fullTick = tick;
             _turn = 0;
             _box = (points[0].X, points[0].Y, points[0].X, points[0].Y);
             _hasHeading = false;
@@ -139,6 +141,15 @@ internal sealed class TouchpadRecognizer
             if (_maxFingers > 1 && _mode is Mode.Edge or Mode.Circle) _mode = Mode.Ignored;
         }
         _centroid = centroid;
+        if (touching.Count == _maxFingers)
+        {
+            // The last look at the gesture with every finger still down. Fingers leave one at a time,
+            // and each one leaving drags the centroid a long way, so the frames after this one say
+            // nothing about whether the hand moved.
+            _centroidFull = centroid;
+            _fullTick = tick;
+        }
+
         if (_mode == Mode.Hold)
         {
             if (buttonDown) Hold(touching.Count, centroid);
@@ -271,7 +282,7 @@ internal sealed class TouchpadRecognizer
         {
             if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
                 FireOnce(corner);
-            else if (_maxFingers >= 3 && tick - _start <= MultiTapMs && Distance(_centroid, _centroidStart) < MultiTapWobble)
+            else if (_maxFingers >= 3 && _fullTick - _start <= MultiTapMs && Distance(_centroidFull, _centroidStart) < MultiTapWobble)
                 FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
 

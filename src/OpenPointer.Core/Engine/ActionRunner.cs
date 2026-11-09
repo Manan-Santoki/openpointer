@@ -98,20 +98,33 @@ public sealed class ActionRunner
     {
         private const int TickMs = 30;
 
+        /// <summary>
+        /// A latch nobody uses within this long was a plain click, so it stops waiting. Otherwise a
+        /// middle click meant to close a tab would leave the page sliding about afterwards.
+        /// </summary>
+        private const long ArmedMs = 1500;
+
         private readonly AutoScrollAction _action;
         private readonly (int X, int Y) _anchor;
-        private readonly double _height;
+        private readonly double _reach;
+        private readonly long _started = Environment.TickCount64;
         private readonly Timer _timer;
         private readonly object _sync = new();
         private double _carryX, _carryY;
-        private bool _stopped;
+        private bool _stopped, _used;
 
-        public LatchedScroll(AutoScrollAction action, (int X, int Y) anchor, double height)
+        public LatchedScroll(AutoScrollAction action, (int X, int Y) anchor, double reach)
         {
             _action = action;
             _anchor = anchor;
-            _height = height;
+            _reach = reach;
             _timer = new Timer(_ => Tick(), null, TickMs, TickMs);
+        }
+
+        /// <summary>Whether it is still waiting or scrolling, rather than stopped or expired.</summary>
+        public bool Running
+        {
+            get { lock (_sync) return !_stopped; }
         }
 
         private void Tick()
@@ -120,9 +133,15 @@ public sealed class ActionRunner
             {
                 if (_stopped) return;
                 var cursor = InputSynth.CursorPosition();
-                var x = (cursor.X - _anchor.X) / _height;
-                var y = (cursor.Y - _anchor.Y) / _height;
-                if (!_action.Engaged(x, y)) return;
+                var x = (cursor.X - _anchor.X) / _reach;
+                var y = (cursor.Y - _anchor.Y) / _reach;
+                if (!_action.Engaged(x, y))
+                {
+                    if (!_used && Environment.TickCount64 - _started > ArmedMs) Stop();
+                    return;
+                }
+
+                _used = true;
                 var (up, right) = _action.Notches(x, y, TickMs / 1000.0);
                 _carryY += up;
                 _carryX += right;
@@ -137,6 +156,12 @@ public sealed class ActionRunner
                 }
                 catch (Exception ex) { Log.Error("Latched autoscroll", ex); }
             }
+        }
+
+        private void Stop()
+        {
+            _stopped = true;
+            _timer.Change(Timeout.Infinite, Timeout.Infinite);
         }
 
         public void Dispose()
@@ -278,13 +303,22 @@ public sealed class ActionRunner
             _latch = null;
         }
 
+        // One that already gave up was a plain click: the press that found it is none of its business.
+        var running = latch?.Running == true;
         latch?.Dispose();
-        return latch != null;
+        return running;
     }
+
+    /// <summary>
+    /// How far the pointer travels for a latched autoscroll to reach full speed, as a share of the
+    /// screen's height. A pad offers a finger a pad height; a pointer has a whole screen, and asking
+    /// for all of it would leave the slow end of the range unusable.
+    /// </summary>
+    private const double LatchReach = 0.25;
 
     private void StartLatch(AutoScrollAction action)
     {
-        var latch = new LatchedScroll(action, InputSynth.CursorPosition(), InputSynth.ScreenHeight());
+        var latch = new LatchedScroll(action, InputSynth.CursorPosition(), InputSynth.ScreenHeight() * LatchReach);
         LatchedScroll? previous;
         lock (_sync)
         {
@@ -399,15 +433,18 @@ public sealed class ActionRunner
                     break;
                 case HeldAutoScroll autoScroll:
                     autoScroll.Dispose();
-                    // It scrolled, so the press was a drag and it ends with the press.
+                    // It scrolled, so the press was a drag, and a drag ends with the press.
                     if (cancel || autoScroll.Scrolled) break;
-                    if (autoScroll.Action.Latch) StartLatch(autoScroll.Action);
-                    else if (autoScroll.Action.Click is { } click)
+                    // It did not, so the press was a click. The app gets that click, exactly as it
+                    // would from a mouse, and an autoscroll arms in case the click was meant to start
+                    // one: move the pointer and it takes over, leave it and the latch expires.
+                    if (autoScroll.Action.Click is { } click)
                     {
                         InputSynth.MouseButton(click, down: true);
                         InputSynth.MouseButton(click, down: false);
                     }
 
+                    if (autoScroll.Action.Latch) StartLatch(autoScroll.Action);
                     break;
                 case HeldRing ring:
                     Ring?.Hide();
