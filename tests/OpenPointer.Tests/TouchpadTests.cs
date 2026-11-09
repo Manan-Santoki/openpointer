@@ -107,6 +107,43 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void ATapThePadReportsAsTwoTouchesFiresOnce()
+    {
+        var (recognizer, fired, _) = Create("3-tap");
+        long tick = 1000;
+        // Three fingers tap. The pad loses them for a frame and has them back: one tap, not two.
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10);
+        recognizer.Feed([], tick += 10);
+        recognizer.Feed(Contacts(Three(0.5)), tick += 30);
+        recognizer.Feed([], tick += 40);
+        Assert.Equal(["3-tap"], fired);
+
+        // A second tap, deliberately, once the fingers have had time to come back: its own gesture.
+        recognizer.Feed(Contacts(Three(0.5)), tick += TouchpadRecognizer.MergeTouchMs + 50);
+        recognizer.Feed([], tick + 40);
+        Assert.Equal(["3-tap", "3-tap"], fired);
+    }
+
+    [Fact]
+    public void AThreeFingerTapMayBeSlowerAndSloppierThanAOneFingerOne()
+    {
+        var (recognizer, fired, _) = Create("3-tap", "3-up", "corner-top-left");
+        long tick = 1000;
+        // 350 ms with 5 mm of roll: three fingers never land or leave together, and this is a tap.
+        for (var i = 0; i <= 35; i++) recognizer.Feed(Contacts(Three(0.5 + i * 0.002)), tick += 10);
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(["3-tap"], fired);
+
+        // Far enough to be a swipe is still a swipe, not a tap.
+        fired.Clear();
+        Play(recognizer, Line2(0.8, 0.3, 20));
+        Assert.Equal(["3-up"], fired);
+    }
+
+    private static IEnumerable<(double X, double Y)[]> Line2(double from, double to, int steps) =>
+        Enumerable.Range(0, steps + 1).Select(i => Three(from + (to - from) * i / steps));
+
+    [Fact]
     public void PressingThePadWithThreeFingersHoldsAGestureAndFollowsTheFingers()
     {
         var (recognizer, fired, locks) = Create("3-click");
@@ -327,6 +364,31 @@ public class RunawayGuardTests
         router.SuppressClicksUntil(0);
         Assert.False(router.Process(0x0201, 0, 0, 0));
         Assert.False(router.Process(0x0202, 0, 0, 0)); // no swallowed press of ours to match
+    }
+
+    [Fact]
+    public void AClickEndsWhateverScrollsOnItsOwnAndNeverReachesTheApp()
+    {
+        var latched = true;
+        var router = new WindowsMouseRouter(_ => null, _ => { }) { InterceptPress = () => latched && !(latched = false) };
+        Assert.True(router.Process(0x0201, 0, 0, 0)); // the click that ends it
+        Assert.True(router.Process(0x0202, 0, 0, 0)); // and its release, so nothing is left held
+        Assert.False(router.Process(0x0201, 0, 0, 0)); // nothing scrolling now: an ordinary click
+        Assert.False(router.Process(0x0202, 0, 0, 0));
+    }
+
+    [Fact]
+    public void AMappedMiddleClickStillRoutesWhileNothingIsIntercepting()
+    {
+        var mouse = new ConnectedMouse(new WindowsMouseInfo("path", "Mouse", 0, "Test"));
+        var binding = new WindowsButtonBinding(mouse, [new KeysAction("ctrl+w")]);
+        var events = new List<WindowsMouseEvent>();
+        var router = new WindowsMouseRouter(_ => binding, events.Add) { InterceptPress = () => false };
+        Assert.True(router.Process(0x0207, 0, 0, 0)); // middle down, diverted to its action
+        Assert.True(router.Process(0x0208, 0, 0, 0)); // middle up releases it
+        Assert.Collection(events,
+            e => Assert.IsType<WindowsMouseEvent.Down>(e),
+            e => Assert.IsType<WindowsMouseEvent.Up>(e));
     }
 
     [Fact]

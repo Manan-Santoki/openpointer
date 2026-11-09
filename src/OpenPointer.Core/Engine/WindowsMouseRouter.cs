@@ -53,6 +53,13 @@ internal sealed class WindowsMouseRouter(Func<ushort, WindowsButtonBinding?> res
     /// </summary>
     public void SuppressClicksUntil(long tick) => Interlocked.Exchange(ref _suppressClicksUntil, tick);
 
+    /// <summary>
+    /// Asked before any physical button press is mapped or passed on. True means something else took
+    /// it, such as a latched autoscroll that this press ends, and neither the app nor a mapping sees
+    /// the press or its release.
+    /// </summary>
+    public Func<bool>? InterceptPress { get; set; }
+
     /// <summary>A swallowed press whose release never arrived is forgotten after this long.</summary>
     private const long SwallowedPressMs = 3000;
 
@@ -60,18 +67,23 @@ internal sealed class WindowsMouseRouter(Func<ushort, WindowsButtonBinding?> res
     {
         // Never feed synthetic actions back into the remapper, including other apps' injected input.
         if ((flags & 3) != 0 || extraInfo == InputSynth.Signature) return false;
-        // Primary and secondary clicks stay native, except the one the pad makes under fingers whose
-        // press is a gesture. The release is swallowed only if its press was, so no app is left
-        // holding a button down.
-        if (message is 0x0201 or 0x0202 or 0x0204 or 0x0205)
+        // A release is swallowed exactly when its own press was, so no app is left holding a button
+        // down. Its press is remembered under the release's message, and forgotten if that never comes.
+        if (message is 0x0202 or 0x0205 or 0x0208 or 0x020C && _swallowed.Remove(message, out var pressedAt))
+            return Environment.TickCount64 - pressedAt < SwallowedPressMs;
+
+        if (message is 0x0201 or 0x0204 or 0x0207 or 0x020B)
         {
-            var pressed = message is 0x0201 or 0x0204;
-            var now = Environment.TickCount64;
-            if (!pressed)
-                return _swallowed.Remove(message - 1, out var at) && now - at < SwallowedPressMs;
-            if (now >= Interlocked.Read(ref _suppressClicksUntil)) return false;
-            _swallowed[message] = now;
-            return true;
+            // Something scrolling on its own, such as a latched autoscroll, ends on any click and eats
+            // it. Otherwise primary and secondary clicks stay native, except the one the pad makes
+            // under fingers whose press is a gesture. Anything else falls through to its mapping.
+            var mine = InterceptPress?.Invoke() == true ||
+                       message is 0x0201 or 0x0204 && Environment.TickCount64 < Interlocked.Read(ref _suppressClicksUntil);
+            if (mine)
+            {
+                _swallowed[message + 1] = Environment.TickCount64;
+                return true;
+            }
         }
 
         if (message == 0x0200)

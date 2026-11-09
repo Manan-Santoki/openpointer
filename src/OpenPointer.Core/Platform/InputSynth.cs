@@ -60,6 +60,16 @@ public static class InputSynth
     }
 
     /// <summary>Scrolls by notches; positive is up (vertical) or right (horizontal).</summary>
+    /// <summary>Where the pointer is, in pixels.</summary>
+    public static (int X, int Y) CursorPosition() =>
+        NativeMethods.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);
+
+    /// <summary>
+    /// The primary screen's height in pixels, so a distance on screen can be read in screen heights
+    /// and mean the same on any display, as a distance on a touchpad does in pad heights.
+    /// </summary>
+    public static double ScreenHeight() => Math.Max(NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN), 1);
+
     public static void Scroll(int notches, bool horizontal)
     {
         const int WheelDelta = 120;

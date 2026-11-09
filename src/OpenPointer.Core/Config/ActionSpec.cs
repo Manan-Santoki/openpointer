@@ -92,7 +92,14 @@ public sealed record ScrollAction(int Amount, bool Horizontal = false) : ActionS
 /// </summary>
 public sealed record AutoScrollAction : ActionSpec
 {
-    /// <summary>Clicked when the hold ends without having scrolled; null to never click.</summary>
+    /// <summary>
+    /// Latch a press let go without ever scrolling, instead of clicking <see cref="Click"/>: the
+    /// pointer's own distance from there keeps scrolling until the next click, the way a middle click
+    /// does in Explorer. Holding still scrolls only while held, as dragging a middle button does.
+    /// </summary>
+    public bool Latch { get; init; } = true;
+
+    /// <summary>Clicked when the hold ends without having scrolled and <see cref="Latch"/> is off.</summary>
     public MouseButtonKind? Click { get; init; } = MouseButtonKind.Middle;
 
     /// <summary>How far from the press scrolling starts, in pad heights.</summary>

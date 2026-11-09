@@ -26,6 +26,23 @@ internal sealed class TouchpadRecognizer
     internal const double MinCircle = 0.2, MaxCircleStretch = 2.5, HeadingStep = 0.012;
     internal const int TapMs = 250, HoldMs = 450, SwipeInMs = 350;
 
+    /// <summary>
+    /// A tap with several fingers is given longer than a one-finger tap, and a wider wobble than
+    /// <see cref="Still"/>: fingers land and leave a few milliseconds apart and roll as they do, so
+    /// the strictness that suits one finger makes three feel unreliable. Both stay well short of
+    /// <see cref="MultiSwipe"/>, so a swipe is still a swipe.
+    /// </summary>
+    internal const int MultiTapMs = 400;
+    internal const double MultiTapWobble = Still * 4;
+
+    /// <summary>
+    /// A touch starting this soon after the last one ended is the same finger movement, which the pad
+    /// split in two because the fingers did not land or leave together. A gesture meant to happen once
+    /// would otherwise happen twice, and anything that toggles — the Start menu, play/pause — undoes
+    /// itself. A deliberate second tap takes longer than this to get the fingers back down.
+    /// </summary>
+    internal const int MergeTouchMs = 150;
+
     private enum Mode { Undecided, Edge, Circle, Hold, Done, Ignored }
 
     private Mode _mode;
@@ -36,6 +53,8 @@ internal sealed class TouchpadRecognizer
     private int _holdFingers;
     private double _heading, _turn;
     private bool _hasHeading, _locked;
+    private long _lastEnd = long.MinValue / 2;
+    private string? _lastOnce;
     private (double MinX, double MinY, double MaxX, double MaxY) _box;
     private string? _edge;
 
@@ -240,7 +259,7 @@ internal sealed class TouchpadRecognizer
         var dy = _centroid.Y - _centroidStart.Y;
         if (Math.Max(Math.Abs(dx), Math.Abs(dy)) < MultiSwipe) return;
         var direction = Math.Abs(dx) > Math.Abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
-        Fire(TouchpadGestures.Key($"{_maxFingers}-{direction}"));
+        FireOnce(TouchpadGestures.Key($"{_maxFingers}-{direction}"));
         _mode = Mode.Done;
     }
 
@@ -248,16 +267,18 @@ internal sealed class TouchpadRecognizer
     {
         // The fingers left while the pad was still reported down.
         if (_mode == Mode.Hold) EndHold();
-        var quick = tick - _start <= TapMs;
-        if (_mode == Mode.Undecided && quick)
+        if (_mode == Mode.Undecided)
         {
-            if (_maxFingers == 1 && !CornersNeedHold && Corner(_first) is { } corner && Distance(_last, _first) < Still) Fire(corner);
-            else if (_maxFingers >= 3 && Distance(_centroid, _centroidStart) < Still * 2) Fire(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
+            if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
+                FireOnce(corner);
+            else if (_maxFingers >= 3 && tick - _start <= MultiTapMs && Distance(_centroid, _centroidStart) < MultiTapWobble)
+                FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
 
         if (_locked) Lock(false);
         _maxFingers = 0;
         _mode = Mode.Undecided;
+        _lastEnd = tick;
     }
 
     /// <summary>The gesture for pressing the pad with this many fingers, if it has an action.</summary>
@@ -384,6 +405,17 @@ internal sealed class TouchpadRecognizer
     private void Fire(string key)
     {
         if (Active.Contains(key)) Fired?.Invoke(key);
+    }
+
+    /// <summary>
+    /// Fires a gesture that belongs to one finger movement, skipping it when this touch is the tail of
+    /// the one before: see <see cref="MergeTouchMs"/>.
+    /// </summary>
+    private void FireOnce(string key)
+    {
+        if (_lastOnce == key && _start - _lastEnd < MergeTouchMs) return;
+        _lastOnce = key;
+        Fire(key);
     }
 
     private void Lock(bool on)

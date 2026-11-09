@@ -89,6 +89,63 @@ public sealed class ActionRunner
         }
     }
 
+    /// <summary>
+    /// A latched autoscroll: the press is over, and from here the pointer's own distance from where it
+    /// was let go keeps the page moving, until a click ends it. This is what one middle click does in
+    /// Explorer, made to work in every app and from a touchpad, where there is no button to hold.
+    /// </summary>
+    private sealed class LatchedScroll : IDisposable
+    {
+        private const int TickMs = 30;
+
+        private readonly AutoScrollAction _action;
+        private readonly (int X, int Y) _anchor;
+        private readonly double _height;
+        private readonly Timer _timer;
+        private readonly object _sync = new();
+        private double _carryX, _carryY;
+        private bool _stopped;
+
+        public LatchedScroll(AutoScrollAction action, (int X, int Y) anchor, double height)
+        {
+            _action = action;
+            _anchor = anchor;
+            _height = height;
+            _timer = new Timer(_ => Tick(), null, TickMs, TickMs);
+        }
+
+        private void Tick()
+        {
+            lock (_sync)
+            {
+                if (_stopped) return;
+                var cursor = InputSynth.CursorPosition();
+                var x = (cursor.X - _anchor.X) / _height;
+                var y = (cursor.Y - _anchor.Y) / _height;
+                if (!_action.Engaged(x, y)) return;
+                var (up, right) = _action.Notches(x, y, TickMs / 1000.0);
+                _carryY += up;
+                _carryX += right;
+                var notchesUp = (int)_carryY;
+                var notchesRight = (int)_carryX;
+                _carryY -= notchesUp;
+                _carryX -= notchesRight;
+                try
+                {
+                    if (notchesUp != 0) InputSynth.Scroll(notchesUp, horizontal: false);
+                    if (notchesRight != 0) InputSynth.Scroll(notchesRight, horizontal: true);
+                }
+                catch (Exception ex) { Log.Error("Latched autoscroll", ex); }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_sync) _stopped = true;
+            _timer.Dispose();
+        }
+    }
+
     private sealed class HeldMouse(MouseButtonKind button) : Held
     {
         public MouseButtonKind Button { get; } = button;
@@ -206,8 +263,42 @@ public sealed class ActionRunner
     /// <summary>Raised when an action fails, for user-visible error reporting.</summary>
     public event Action<string>? Failed;
 
+    private LatchedScroll? _latch;
+
+    /// <summary>
+    /// Ends a latched autoscroll and reports whether there was one, so whatever ended it — a click, a
+    /// press, the gesture again — is swallowed rather than acted on, as it is on a mouse.
+    /// </summary>
+    public bool Unlatch()
+    {
+        LatchedScroll? latch;
+        lock (_sync)
+        {
+            latch = _latch;
+            _latch = null;
+        }
+
+        latch?.Dispose();
+        return latch != null;
+    }
+
+    private void StartLatch(AutoScrollAction action)
+    {
+        var latch = new LatchedScroll(action, InputSynth.CursorPosition(), InputSynth.ScreenHeight());
+        LatchedScroll? previous;
+        lock (_sync)
+        {
+            previous = _latch;
+            _latch = latch;
+        }
+
+        previous?.Dispose();
+    }
+
     public void Press(ConnectedMouse mouse, ushort cid, ActionSpec action)
     {
+        // A press while something is scrolling on its own ends that, and does nothing else.
+        if (Unlatch()) return;
         Held? held = null;
         try
         {
@@ -308,8 +399,10 @@ public sealed class ActionRunner
                     break;
                 case HeldAutoScroll autoScroll:
                     autoScroll.Dispose();
-                    // It never scrolled, so the press was a click after all.
-                    if (!cancel && !autoScroll.Scrolled && autoScroll.Action.Click is { } click)
+                    // It scrolled, so the press was a drag and it ends with the press.
+                    if (cancel || autoScroll.Scrolled) break;
+                    if (autoScroll.Action.Latch) StartLatch(autoScroll.Action);
+                    else if (autoScroll.Action.Click is { } click)
                     {
                         InputSynth.MouseButton(click, down: true);
                         InputSynth.MouseButton(click, down: false);
@@ -367,6 +460,9 @@ public sealed class ActionRunner
             }
         }
     }
+
+    /// <summary>Stops everything that runs on its own, for a pause or a shutdown.</summary>
+    public void StopLatched() => Unlatch();
 
     /// <summary>Releases everything held for a device (it disconnected or went to sleep).</summary>
     public void ReleaseAll(ConnectedMouse mouse, bool cancel = false)

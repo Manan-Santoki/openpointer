@@ -241,6 +241,8 @@ public class RingTests
         Assert.Contains("\"type\": \"autoscroll\"", json);
         var action = Assert.IsType<AutoScrollAction>(ConfigStore.Parse(json).DefaultProfile.Buttons["touchpad:3-click"]);
         Assert.Equal(MouseButtonKind.Middle, action.Click);
+        // A press let go without scrolling latches, as one middle click does on a mouse.
+        Assert.True(action.Latch);
 
         // Inside the threshold nothing scrolls, so a press that stays put is let go as a click.
         Assert.False(action.Engaged(0.03, 0));

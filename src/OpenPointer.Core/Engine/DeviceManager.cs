@@ -86,7 +86,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     {
         if (!_passive)
         {
-            _router = new WindowsMouseRouter(ResolveWindowsButton, OnWindowsInput);
+            _router = new WindowsMouseRouter(ResolveWindowsButton, OnWindowsInput) { InterceptPress = Runner.Unlatch };
             var hook = new WindowsMouseHook(_router,
                 (path, button) => QueueAction(() => OnWindowsButtonSeen(path, button)));
             try
@@ -396,6 +396,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
 
     private void CancelActions(ConnectedMouse mouse)
     {
+        Runner.StopLatched();
         foreach (var key in _counters.Keys.Where(k => k.Item1 == mouse).ToArray())
         {
             _counters[key].Reset();
