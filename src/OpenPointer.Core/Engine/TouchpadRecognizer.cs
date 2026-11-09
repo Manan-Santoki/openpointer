@@ -35,12 +35,6 @@ internal sealed class TouchpadRecognizer
     internal const int MultiTapMs = 800;
 
     /// <summary>
-    /// Just inside <see cref="MultiSwipe"/>: three fingers tapping roll about 9 mm on the way down and
-    /// up, measured on this pad, and a swipe announces itself mid-touch long before it gets here.
-    /// </summary>
-    internal const double MultiTapWobble = 0.18;
-
-    /// <summary>
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad
     /// split in two because the fingers did not land or leave together. A gesture meant to happen once
     /// would otherwise happen twice, and anything that toggles — the Start menu, play/pause — undoes
@@ -54,7 +48,8 @@ internal sealed class TouchpadRecognizer
 
     private Mode _mode;
     private long _start;
-    private int _maxFingers;
+    private int _maxFingers, _maxContacts;
+    private bool _fired;
     private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset;
     private long _fullTick;
     private string? _holdKey;
@@ -117,6 +112,7 @@ internal sealed class TouchpadRecognizer
     public void Feed(IReadOnlyList<TouchContact> contacts, long tick, bool buttonDown = false)
     {
         var touching = contacts.Where(c => c.Touching).ToList();
+        _maxContacts = Math.Max(_maxContacts, contacts.Count);
         if (touching.Count == 0)
         {
             if (_maxFingers > 0) End(tick);
@@ -301,25 +297,25 @@ internal sealed class TouchpadRecognizer
         {
             if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
                 FireOnce(corner);
-            else if (_maxFingers >= 3)
-            {
-                var down = _fullTick - _start;
-                var travel = Distance(_centroidFull, _centroidStart);
-                if (down <= MultiTapMs && travel < MultiTapWobble)
-                    FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
-                else
-                    Missed?.Invoke($"{_maxFingers}-finger tap: {down} ms with every finger down and {travel:F3} pad heights of travel, " +
-                                   $"outside {MultiTapMs} ms and {MultiTapWobble:F3}");
-            }
+            // Several fingers down and up again with no swipe on the way: that is a tap. The travel
+            // is held to where a swipe begins rather than to something tighter, since a second,
+            // stricter opinion on the same movement only threw taps away.
+            else if (_maxFingers >= 3 && _fullTick - _start <= MultiTapMs &&
+                     Distance(_centroidFull, _centroidStart) < MultiSwipe)
+                FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
-        else if (_maxFingers >= 3 && _mode == Mode.Ignored)
+
+        if (!_fired && _maxFingers >= 2)
         {
-            Missed?.Invoke($"{_maxFingers} fingers ignored: either the pad reported a contact it was unsure of (a palm), " +
-                           "or the pad was pressed with no gesture on that many fingers");
+            Missed?.Invoke($"{_maxFingers} fingers ({_maxContacts} reported), {_mode}, {tick - _start} ms " +
+                           $"({_fullTick - _start} ms with all of them down), {Distance(_centroidFull, _centroidStart):F3} pad heights of travel" +
+                           (_clicked ? ", clicked" : ""));
         }
 
         if (_locked) Lock(false);
         _clicked = false;
+        _fired = false;
+        _maxContacts = 0;
         _maxFingers = 0;
         _mode = Mode.Undecided;
         _lastEnd = tick;
@@ -335,6 +331,7 @@ internal sealed class TouchpadRecognizer
 
     private void StartHold(string key, (double X, double Y) centroid)
     {
+        _fired = true;
         _mode = Mode.Hold;
         _holdKey = key;
         _holdAnchor = centroid;
@@ -453,7 +450,9 @@ internal sealed class TouchpadRecognizer
 
     private void Fire(string key)
     {
-        if (Active.Contains(key)) Fired?.Invoke(key);
+        if (!Active.Contains(key)) return;
+        _fired = true;
+        Fired?.Invoke(key);
     }
 
     /// <summary>
