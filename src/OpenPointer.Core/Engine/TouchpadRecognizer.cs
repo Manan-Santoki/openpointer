@@ -32,8 +32,8 @@ internal sealed class TouchpadRecognizer
     /// strictness that suits one finger makes three feel unreliable. Both are measured over the part
     /// of the touch with every finger down, and stay well short of <see cref="MultiSwipe"/>.
     /// </summary>
-    internal const int MultiTapMs = 400;
-    internal const double MultiTapWobble = Still * 3;
+    internal const int MultiTapMs = 550;
+    internal const double MultiTapWobble = Still * 4;
 
     /// <summary>
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad
@@ -98,6 +98,13 @@ internal sealed class TouchpadRecognizer
 
     /// <summary>Raised when a new touch begins.</summary>
     public event Action? TouchStarted;
+
+    /// <summary>
+    /// Raised when a touch with several fingers ends having fired nothing, with the measurements that
+    /// kept it out. These are the gestures people retry when they do not land, and this says which
+    /// limit they fell outside.
+    /// </summary>
+    public event Action<string>? Missed;
 
     /// <param name="buttonDown">The pad is physically pressed: a click, never a gesture (a thumb resting in a corner to click).</param>
     public void Feed(IReadOnlyList<TouchContact> contacts, long tick, bool buttonDown = false)
@@ -282,8 +289,21 @@ internal sealed class TouchpadRecognizer
         {
             if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
                 FireOnce(corner);
-            else if (_maxFingers >= 3 && _fullTick - _start <= MultiTapMs && Distance(_centroidFull, _centroidStart) < MultiTapWobble)
-                FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
+            else if (_maxFingers >= 3)
+            {
+                var down = _fullTick - _start;
+                var travel = Distance(_centroidFull, _centroidStart);
+                if (down <= MultiTapMs && travel < MultiTapWobble)
+                    FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
+                else
+                    Missed?.Invoke($"{_maxFingers}-finger tap: {down} ms with every finger down and {travel:F3} pad heights of travel, " +
+                                   $"outside {MultiTapMs} ms and {MultiTapWobble:F3}");
+            }
+        }
+        else if (_maxFingers >= 3 && _mode == Mode.Ignored)
+        {
+            Missed?.Invoke($"{_maxFingers} fingers ignored: either the pad reported a contact it was unsure of (a palm), " +
+                           "or the pad was pressed with no gesture on that many fingers");
         }
 
         if (_locked) Lock(false);

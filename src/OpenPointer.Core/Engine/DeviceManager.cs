@@ -185,12 +185,22 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             QueueAction(() => OnTouchpadGesture(key, touch));
         };
         _recognizer.Continuous = key => _sliders.Contains(key);
-        _recognizer.Pressed += key => QueueAction(() => OnTouchpadPressed(key));
+        _recognizer.Pressed += key =>
+        {
+            _hold = (Environment.TickCount64, 0, 0);
+            QueueAction(() => OnTouchpadPressed(key));
+        };
         _recognizer.Holding += (_, x, y) =>
         {
+            _hold = (_hold.Started, Math.Max(_hold.Travel, Math.Sqrt(x * x + y * y)), _hold.Frames + 1);
             if (_touchpadMouse is { } mouse) Runner.AutoScroll(mouse, TouchpadHoldCid, x, y);
         };
-        _recognizer.Released += _ => QueueAction(OnTouchpadReleased);
+        _recognizer.Released += _ =>
+        {
+            var hold = _hold;
+            QueueAction(() => OnTouchpadReleased(hold));
+        };
+        _recognizer.Missed += reason => Log.Info($"Touchpad gesture missed: {reason}");
         _recognizer.Sliding += (key, along) =>
         {
             var touch = _touchId;
@@ -257,9 +267,14 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         TouchpadGestureFired?.Invoke(key);
     }
 
-    private void OnTouchpadReleased()
+    /// <summary>How long the last held gesture lasted, how far the fingers went, and how many frames it saw.</summary>
+    private (long Started, double Travel, int Frames) _hold;
+
+    private void OnTouchpadReleased((long Started, double Travel, int Frames) hold)
     {
         if (_touchpadMouse is { } mouse) Runner.Release(mouse, TouchpadHoldCid);
+        Log.Info($"Touchpad hold ended: {Environment.TickCount64 - hold.Started} ms, {hold.Frames} frames of movement, " +
+                 $"{hold.Travel:F3} pad heights of travel");
     }
 
     private (int Touch, float Percent, long Osd) _slid = (-1, -1, 0);
