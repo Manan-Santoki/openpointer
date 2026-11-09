@@ -458,6 +458,24 @@ public sealed class ActionRunner
         }
     }
 
+    private readonly Dictionary<CycleAction, (int Next, long At)> _cycles = [];
+
+    /// <summary>
+    /// The next step of a cycle, moving it along. Where each cycle has got to lives here rather than
+    /// in the action, which is replaced whenever the config reloads and shared between controls.
+    /// </summary>
+    private ActionSpec NextInCycle(CycleAction cycle)
+    {
+        lock (_sync)
+        {
+            var now = Environment.TickCount64;
+            var (from, at) = _cycles.GetValueOrDefault(cycle, (0, 0L));
+            var (step, next) = cycle.Advance(from, at == 0 ? long.MaxValue : now - at);
+            _cycles[cycle] = (next, now);
+            return step;
+        }
+    }
+
     /// <summary>
     /// Points a running autoscroll: how far the source is from where it was pressed, in pad or screen
     /// heights. Ignored when that control is not holding one.
@@ -559,6 +577,9 @@ public sealed class ActionRunner
                     break;
                 case TextAction text:
                     InputSynth.TypeText(text.Text);
+                    break;
+                case CycleAction cycle:
+                    Fire(mouse, NextInCycle(cycle));
                     break;
                 case MacroAction macro:
                     // One run of a macro at a time, however fast it is triggered.

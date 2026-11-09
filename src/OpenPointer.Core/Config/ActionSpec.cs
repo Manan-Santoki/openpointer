@@ -17,6 +17,7 @@ namespace OpenPointer.Config;
 [JsonDerivedType(typeof(DpiAction), "dpi")]
 [JsonDerivedType(typeof(VolumeAction), "volume")]
 [JsonDerivedType(typeof(AutoScrollAction), "autoscroll")]
+[JsonDerivedType(typeof(CycleAction), "cycle")]
 [JsonDerivedType(typeof(WheelModeAction), "wheelMode")]
 [JsonDerivedType(typeof(SwitchHostAction), "switchHost")]
 public abstract record ActionSpec
@@ -142,6 +143,35 @@ public sealed record LaunchAction(string Target, string? Arguments = null, strin
         var name = Path.GetFileNameWithoutExtension(Target.TrimEnd('\\', '/'));
         return $"Open {(name.Length > 0 ? name : Target)}";
     }
+}
+
+/// <summary>
+/// Walks a list of actions, one for each press, and starts over at the end. Unlike a macro, which
+/// runs every step on one press, this runs one step per press, so pressing it repeatedly steps
+/// through a sequence: snapping a window around the screen, cycling layouts, stepping a zoom.
+/// A pause with no press starts again from the beginning, so a sequence picked up later begins where
+/// it reads rather than halfway through.
+/// </summary>
+public sealed record CycleAction(List<ActionSpec> Steps) : ActionSpec
+{
+    /// <summary>A gap this long between presses sends the next one back to the first step.</summary>
+    public int ResetMs { get; init; } = 2000;
+
+    /// <summary>Display name, since a list of steps has no short description of its own.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>
+    /// The step a press runs and where the next press should look, given how long ago the last press
+    /// was. Keeping the position outside the action lets the same cycle sit on several controls.
+    /// </summary>
+    public (ActionSpec Step, int Next) Advance(int from, long sinceLastPress)
+    {
+        if (Steps.Count == 0) return (new NoneAction(), 0);
+        var index = sinceLastPress > ResetMs || from < 0 || from >= Steps.Count ? 0 : from;
+        return (Steps[index], (index + 1) % Steps.Count);
+    }
+
+    public override string Describe() => Name ?? $"Cycle of {Steps.Count}";
 }
 
 /// <summary>Types literal text.</summary>

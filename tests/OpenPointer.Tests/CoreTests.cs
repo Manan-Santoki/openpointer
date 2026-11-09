@@ -284,6 +284,43 @@ public class RingTests
     }
 
     [Fact]
+    public void ACycleRunsOneStepPerPressAndStartsOverAfterAPause()
+    {
+        var cycle = new CycleAction([new KeysAction("win+up"), new KeysAction("win+left"), new KeysAction("win+down")]);
+
+        // Pressed one after another it walks the list and wraps round to the start.
+        var at = 0;
+        List<string> walked = [];
+        for (var press = 0; press < 7; press++)
+        {
+            var (step, next) = cycle.Advance(at, sinceLastPress: 100);
+            walked.Add(Assert.IsType<KeysAction>(step).Keys);
+            at = next;
+        }
+
+        Assert.Equal(["win+up", "win+left", "win+down", "win+up", "win+left", "win+down", "win+up"], walked);
+
+        // Left alone for longer than the reset, the next press begins the sequence again.
+        Assert.Equal("win+up", Assert.IsType<KeysAction>(cycle.Advance(at, cycle.ResetMs + 1).Step).Keys);
+
+        // A position from a shorter list, or no position at all, is not an excuse to throw.
+        Assert.Equal("win+up", Assert.IsType<KeysAction>(cycle.Advance(99, 100).Step).Keys);
+        Assert.IsType<NoneAction>(new CycleAction([]).Advance(0, 100).Step);
+    }
+
+    [Fact]
+    public void ACycleRoundTripsThroughConfig()
+    {
+        var cycle = new CycleAction([new KeysAction("win+up"), new KeysAction("win+left")]) { Name = "Snap", ResetMs = 1500 };
+        var config = new AppConfig { Profiles = [new Profile { Buttons = { ["touchpad:4-click"] = cycle } }] };
+        var parsed = Assert.IsType<CycleAction>(ConfigStore.Parse(ConfigStore.Serialize(config)).DefaultProfile.Buttons["touchpad:4-click"]);
+        Assert.Equal("Snap", parsed.Name);
+        Assert.Equal(1500, parsed.ResetMs);
+        Assert.Equal(new KeysAction("win+left"), parsed.Steps[1]);
+        Assert.Equal("Snap", parsed.Describe());
+    }
+
+    [Fact]
     public void RingRoundTripsThroughConfig()
     {
         var config = new AppConfig { Profiles = [new Profile { Buttons = { ["back"] = ActionRingAction.Defaults } }] };

@@ -73,6 +73,17 @@ public static class ActionCatalog
             new("Mute", new KeysAction("volume_mute")),
             new("Volume slider (edge slide)", new VolumeAction()),
         ]),
+        new("Window",
+        [
+            new("Cycle snap position", new CycleAction([
+                new KeysAction("win+up"), new KeysAction("win+left"),
+                new KeysAction("win+down"), new KeysAction("win+right"),
+            ]) { Name = "Cycle snap position" }),
+            new("Snap left", new KeysAction("win+left")),
+            new("Snap right", new KeysAction("win+right")),
+            new("Maximize", new KeysAction("win+up")),
+            new("Restore", new KeysAction("win+down")),
+        ]),
         new("Pointer",
         [
             new("Cycle DPI", new DpiAction(DpiMode.Cycle)),
