@@ -224,6 +224,30 @@ public class RingTests
     public void SmallMovementSelectsNothing() => Assert.Equal(-1, Ring(8).Pick(10, -20));
 
     [Fact]
+    public void TheVolumeSliderFollowsHowFarTheFingerSlidRatherThanWhereItLanded()
+    {
+        var slider = new VolumeAction();
+        Assert.True(slider.Relative);
+
+        // Landing on the edge changes nothing, wherever on it the finger lands: a hand brushing past
+        // the pad is the same gesture as a deliberate one until it moves.
+        Assert.Equal(40, slider.Target(along: 0.9, landedAt: 0.9, volumeThen: 40));
+        Assert.Equal(40, slider.Target(along: 0.1, landedAt: 0.1, volumeThen: 40));
+
+        // From there it is the distance that counts: a quarter of the edge is a quarter of the range.
+        Assert.Equal(65, slider.Target(along: 0.4, landedAt: 0.15, volumeThen: 40));
+        Assert.Equal(15, slider.Target(along: 0.15, landedAt: 0.4, volumeThen: 40));
+
+        // And a sweep from one end to the other covers all of it, whichever way it goes.
+        Assert.Equal(100, slider.Target(along: 1, landedAt: 0, volumeThen: 40));
+        Assert.Equal(0, slider.Target(along: 0, landedAt: 1, volumeThen: 40));
+
+        // Position alone is still available, and lands the volume wherever the finger is.
+        var absolute = slider with { Relative = false };
+        Assert.Equal(90, absolute.Target(along: 0.9, landedAt: 0.9, volumeThen: 40));
+    }
+
+    [Fact]
     public void TheVolumeSliderRoundTripsThroughConfig()
     {
         var config = new AppConfig { Profiles = [new Profile { Buttons = { ["touchpad:edge-bottom-right"] = new VolumeAction() } }] };

@@ -327,6 +327,9 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
 
     private (int Touch, float Percent, long Osd) _slid = (-1, -1, 0);
 
+    /// <summary>Where along the edge the finger landed, and the volume it landed on.</summary>
+    private (double Along, float Volume) _slidFrom;
+
     /// <summary>A volume this close to what was last written is not worth another write.</summary>
     private const float VolumeStep = 0.4f;
 
@@ -360,20 +363,26 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     {
         if (_touchpadMouse == null || TouchpadSettings.Owner(key) != null) return;
         if (ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key) is not VolumeAction volume) return;
-        var percent = (float)(along * 100);
         var now = Environment.TickCount64;
         var started = _slid.Touch != touch;
+        // Read before the overlay is poked below, so the 2% that poke adds is not taken for the
+        // volume the finger landed on and added again on every frame of the slide.
+        if (started) _slidFrom = (along, SystemVolume.Read() ?? 0f);
+        var percent = volume.Target(along, _slidFrom.Along, _slidFrom.Volume);
         // Windows shows the volume overlay for a key, not for a level set through Core Audio, and once
         // up it follows the level and hides itself a moment after the last key. So a key goes out as
         // the slide starts and keeps going out while it lasts, and the 2% each one adds is overwritten
         // by the finger's own value here and on the frames right after.
-        var poke = volume.Osd && (started || now - _slid.Osd >= OsdRefreshMs);
-        var settling = volume.Osd && now - _slid.Osd <= OsdSettleMs;
+        // Nothing the finger has not asked for: a hand that lands on the edge and goes nowhere leaves
+        // the volume, the mute and the screen alone until it actually slides.
+        var asked = Math.Abs(percent - _slidFrom.Volume) >= VolumeStep;
+        var poke = volume.Osd && asked && (started || now - _slid.Osd >= OsdRefreshMs);
+        var settling = volume.Osd && _slid.Osd > 0 && now - _slid.Osd <= OsdSettleMs;
         if (!started && !poke && !settling && Math.Abs(percent - _slid.Percent) < VolumeStep) return;
         _slid = (touch, percent, poke ? now : _slid.Osd);
         if (started) LogPress(GestureLabel(key), 1, volume);
         if (poke) InputSynth.Tap("volume_up");
-        SystemVolume.Write(percent, unmute: started);
+        if (asked || !started) SystemVolume.Write(percent, unmute: asked);
         if (started) TouchpadGestureFired?.Invoke(key);
     }
 

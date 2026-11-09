@@ -280,14 +280,32 @@ public sealed record DpiAction(DpiMode Mode, int Value = 800, List<int>? Values 
 }
 
 /// <summary>
-/// Follows the system volume with the finger: how far along an edge it is sets the level, so one
-/// slide from end to end covers 0-100 and back again the other way. Only edge slides report a
-/// position, so a button or a tap bound to this does nothing.
+/// Follows the system volume with a finger sliding along an edge of the pad, so one slide from end to
+/// end covers the whole range either way. Only edge slides report a position, so a button or a tap
+/// bound to this does nothing.
 /// </summary>
 public sealed record VolumeAction : ActionSpec
 {
+    /// <summary>
+    /// Follow how far the finger has slid rather than where it is. Touching the edge then changes
+    /// nothing until the finger moves, which is what saves a volume from a hand brushing past: the
+    /// finger's position alone is quicker to aim, but it jumps the volume the instant it lands, and an
+    /// accidental landing jumps it just as far.
+    /// </summary>
+    public bool Relative { get; init; } = true;
+
+    /// <summary>Volume points a full sweep of the edge covers, when <see cref="Relative"/>.</summary>
+    public double Sweep { get; init; } = 100;
+
     /// <summary>Pop the Windows volume overlay as the slide starts, so the level is visible while it moves.</summary>
     public bool Osd { get; init; } = true;
+
+    /// <summary>
+    /// Where the volume should be: from how far the finger has come since it landed and the volume it
+    /// landed on, or from where the finger is now.
+    /// </summary>
+    public float Target(double along, double landedAt, float volumeThen) =>
+        (float)Math.Clamp(Relative ? volumeThen + (along - landedAt) * Sweep : along * 100, 0, 100);
 
     public override string Describe() => "Volume slider";
 }
