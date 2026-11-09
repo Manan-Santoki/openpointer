@@ -155,7 +155,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             // gesture, the click is OpenPointer's, so it is swallowed from the moment those fingers
             // land: the click can reach the hook before the touch frame that explains it.
             if (_clickFingers.Count > 0 && _clickFingers.Contains(frame.Contacts.Count(c => c.Touching)))
-                _router?.SuppressClicksUntil(now + 250);
+                _router?.SuppressClicksUntil(now + SuppressClicksMs);
         };
         _recognizer.TouchStarted += () =>
         {
@@ -247,6 +247,13 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
 
     /// <summary>Finger counts whose pad press is a gesture, resolved once per touch.</summary>
     private HashSet<int> _clickFingers = [];
+
+    /// <summary>
+    /// How far ahead the pad's own click is swallowed while fingers whose press is a gesture rest on
+    /// it. It only has to cover a click arriving before the touch frame that explains it; any longer
+    /// and an ordinary click right after a gesture goes missing.
+    /// </summary>
+    private const int SuppressClicksMs = 120;
 
     /// <summary>
     /// Stands in for a control id, so a gesture held down can use the same press and release path as

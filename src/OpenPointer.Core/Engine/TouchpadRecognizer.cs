@@ -44,9 +44,11 @@ internal sealed class TouchpadRecognizer
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad
     /// split in two because the fingers did not land or leave together. A gesture meant to happen once
     /// would otherwise happen twice, and anything that toggles — the Start menu, play/pause — undoes
-    /// itself. A deliberate second tap takes longer than this to get the fingers back down.
+    /// itself. The split is the pad losing contacts for a frame or two, so the window only has to
+    /// cover that: tapping twice on purpose means lifting the fingers clear and bringing them back,
+    /// which takes far longer, and a window wide enough to swallow that is a gesture that ignores you.
     /// </summary>
-    internal const int MergeTouchMs = 150;
+    internal const int MergeTouchMs = 60;
 
     private enum Mode { Undecided, Edge, Circle, Hold, Done, Ignored }
 
@@ -58,7 +60,7 @@ internal sealed class TouchpadRecognizer
     private string? _holdKey;
     private int _holdFingers;
     private double _heading, _turn;
-    private bool _hasHeading, _locked;
+    private bool _hasHeading, _locked, _clicked;
     private long _lastEnd = long.MinValue / 2;
     private string? _lastOnce;
     private (double MinX, double MinY, double MaxX, double MaxY) _box;
@@ -168,6 +170,10 @@ internal sealed class TouchpadRecognizer
             else EndHold();
             return;
         }
+
+        // The pad was clicked and the fingers never left: more clicks are welcome, as they are on a
+        // mouse, but this touch is a clicking session now and no tap or swipe comes out of it.
+        if (_clicked) return;
 
         if (_mode is Mode.Done or Mode.Ignored) return;
 
@@ -290,7 +296,8 @@ internal sealed class TouchpadRecognizer
     {
         // The fingers left while the pad was still reported down.
         if (_mode == Mode.Hold) EndHold();
-        if (_mode == Mode.Undecided)
+        // A touch that clicked the pad is over when the fingers leave; it was never a tap.
+        if (_mode == Mode.Undecided && !_clicked)
         {
             if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
                 FireOnce(corner);
@@ -312,6 +319,7 @@ internal sealed class TouchpadRecognizer
         }
 
         if (_locked) Lock(false);
+        _clicked = false;
         _maxFingers = 0;
         _mode = Mode.Undecided;
         _lastEnd = tick;
@@ -354,7 +362,12 @@ internal sealed class TouchpadRecognizer
     {
         var key = _holdKey;
         _holdKey = null;
-        _mode = Mode.Done; // one gesture per touch: the press had its turn
+        // Ready for the next press rather than done with the touch: a finger resting on the pad
+        // between two clicks is how clicking works, and waiting for every finger to leave first is
+        // the gesture refusing to be used twice.
+        _mode = Mode.Undecided;
+        _clicked = true;
+        Lock(false);
         if (key != null) Released?.Invoke(key);
     }
 
@@ -449,7 +462,13 @@ internal sealed class TouchpadRecognizer
     /// </summary>
     private void FireOnce(string key)
     {
-        if (_lastOnce == key && _start - _lastEnd < MergeTouchMs) return;
+        if (_lastOnce == key && _start - _lastEnd < MergeTouchMs)
+        {
+            Missed?.Invoke($"{key[TouchpadGestures.Prefix.Length..]} came {_start - _lastEnd} ms after the last touch ended, " +
+                           $"so it is the tail of that one rather than a new gesture (under {MergeTouchMs} ms)");
+            return;
+        }
+
         _lastOnce = key;
         Fire(key);
     }

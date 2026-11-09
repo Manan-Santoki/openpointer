@@ -194,6 +194,24 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void ThePadCanBeClickedAgainWithoutLiftingTheFingers()
+    {
+        var (recognizer, fired, _) = Create("3-click", "3-tap");
+        var (pressed, released, _) = Watch(recognizer);
+        long tick = 1000;
+        // Click, let go, click again, all without the fingers ever leaving the pad.
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10, buttonDown: true);
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10);
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10, buttonDown: true);
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10);
+        recognizer.Feed(Contacts(Three(0.5)), tick += 10, buttonDown: true);
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(["3-click", "3-click", "3-click"], pressed);
+        Assert.Equal(["3-click", "3-click", "3-click"], released);
+        Assert.Empty(fired); // a touch that clicked is a clicking session, never a tap
+    }
+
+    [Fact]
     public void PressingThePadWithFingersThatHaveNoGestureIsStillJustAClick()
     {
         var (recognizer, fired, locks) = Create("3-click", "3-tap");
