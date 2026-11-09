@@ -35,6 +35,14 @@ internal sealed class TouchpadRecognizer
     internal const int MultiTapMs = 800;
 
     /// <summary>
+    /// How far a tap's fingers may travel, with all of them down. Measured taps on this pad stay under
+    /// 0.06, now that a finger leaving no longer counts as movement, so this leaves them room and
+    /// still keeps a gentle swipe out: between here and <see cref="MultiSwipe"/> is neither, which is
+    /// better than a swipe that pauses the music.
+    /// </summary>
+    internal const double MultiTapWobble = 0.08;
+
+    /// <summary>
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad
     /// split in two because the fingers did not land or leave together. A gesture meant to happen once
     /// would otherwise happen twice, and anything that toggles — the Start menu, play/pause — undoes
@@ -300,11 +308,9 @@ internal sealed class TouchpadRecognizer
         {
             if (_maxFingers == 1 && !CornersNeedHold && tick - _start <= TapMs && Corner(_first) is { } corner && Distance(_last, _first) < Still)
                 FireOnce(corner);
-            // Several fingers down and up again with no swipe on the way: that is a tap. The travel
-            // is held to where a swipe begins rather than to something tighter, since a second,
-            // stricter opinion on the same movement only threw taps away.
+            // Several fingers down and up again, having gone nowhere while they were all down.
             else if (_maxFingers >= 3 && _fullTick - _start <= MultiTapMs &&
-                     Distance(_centroidFull, _centroidStart) < MultiSwipe)
+                     Distance(_centroidFull, _centroidStart) < MultiTapWobble)
                 FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
 

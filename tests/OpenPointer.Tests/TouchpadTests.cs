@@ -140,6 +140,18 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void AMovementTooFarForATapAndTooShortForASwipeIsNeither()
+    {
+        var (recognizer, fired, _) = Create("4-tap", "4-up", "4-down");
+        long tick = 1000;
+        // Four fingers travel a tenth of the pad: past a tap's wobble, short of a swipe.
+        for (var i = 0; i <= 10; i++)
+            recognizer.Feed(Contacts([(0.3, 0.5 - i * 0.01), (0.45, 0.5 - i * 0.01), (0.6, 0.5 - i * 0.01), (0.75, 0.5 - i * 0.01)]), tick += 10);
+        recognizer.Feed([], tick + 10);
+        Assert.Empty(fired);
+    }
+
+    [Fact]
     public void AThreeFingerSwipeStillNeedsTheFingersToActuallyGoSomewhere()
     {
         var (recognizer, fired, _) = Create("3-tap", "3-up");
