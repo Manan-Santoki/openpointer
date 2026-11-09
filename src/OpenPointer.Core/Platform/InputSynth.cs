@@ -60,6 +60,19 @@ public static class InputSynth
     }
 
     /// <summary>Scrolls by notches; positive is up (vertical) or right (horizontal).</summary>
+    /// <summary>
+    /// Moves the pointer by a number of pixels, as a mouse would: a button held down sees this as a
+    /// drag, which is what panning a canvas with the middle button is made of.
+    /// </summary>
+    public static void MoveBy(int dx, int dy) => Send([new NativeMethods.INPUT
+    {
+        type = INPUT_MOUSE,
+        U = new NativeMethods.InputUnion
+        {
+            mi = new NativeMethods.MOUSEINPUT { dx = dx, dy = dy, dwFlags = MOUSEEVENTF_MOVE, dwExtraInfo = Signature },
+        },
+    }]);
+
     /// <summary>Where the pointer is, in pixels.</summary>
     public static (int X, int Y) CursorPosition() =>
         NativeMethods.GetCursorPos(out var point) ? (point.X, point.Y) : (0, 0);

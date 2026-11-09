@@ -187,13 +187,20 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         _recognizer.Continuous = key => _sliders.Contains(key);
         _recognizer.Pressed += key =>
         {
+            // Resolved here, on the thread the frames arrive on, so the first of them already knows
+            // whether this gesture drags the pointer or feeds an autoscroll.
+            var action = ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key);
             _hold = (Environment.TickCount64, 0, 0);
-            QueueAction(() => OnTouchpadPressed(key));
+            _holdDrags = action is not (AutoScrollAction or NativeAction or NoneAction);
+            _holdLast = _holdCarry = (0, 0);
+            QueueAction(() => OnTouchpadPressed(key, action));
         };
         _recognizer.Holding += (_, x, y) =>
         {
             _hold = (_hold.Started, Math.Max(_hold.Travel, Math.Sqrt(x * x + y * y)), _hold.Frames + 1);
-            if (_touchpadMouse is { } mouse) Runner.AutoScroll(mouse, TouchpadHoldCid, x, y);
+            if (_touchpadMouse is not { } mouse) return;
+            if (_holdDrags) DragPointer(x, y);
+            else Runner.AutoScroll(mouse, TouchpadHoldCid, x, y);
         };
         _recognizer.Released += _ =>
         {
@@ -255,10 +262,44 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     /// The pad was pressed with enough fingers to be a gesture of its own. The action goes down now
     /// and comes up when the press ends, so it can hold a button, a key or an autoscroll.
     /// </summary>
-    private void OnTouchpadPressed(string key)
+    /// <summary>Whether the gesture being held moves the pointer with the fingers.</summary>
+    private volatile bool _holdDrags;
+
+    private (double X, double Y) _holdLast, _holdCarry;
+
+    /// <summary>
+    /// Screen heights the pointer travels for a pad height of finger movement. Several fingers on the
+    /// pad are a gesture to Windows, not a pointer, so it sends no movement at all while they are
+    /// down: a held button that drags — a middle button panning a canvas, a map, a drawing — has to be
+    /// given the movement, or it is a button held over a pointer that never goes anywhere.
+    /// </summary>
+    private const double HoldDragGain = 0.8;
+
+    /// <summary>
+    /// Pixels to move for a finger offset, keeping the fraction left over for next time: at 140 frames
+    /// a second each step is a fraction of a pixel, and rounding each one away would stand still.
+    /// </summary>
+    internal static (int Dx, int Dy, (double X, double Y) Carry) PointerStep(
+        (double X, double Y) offset, (double X, double Y) last, (double X, double Y) carry, double gain)
+    {
+        var dx = (offset.X - last.X) * gain + carry.X;
+        var dy = (offset.Y - last.Y) * gain + carry.Y;
+        var px = (int)dx;
+        var py = (int)dy;
+        return (px, py, (dx - px, dy - py));
+    }
+
+    private void DragPointer(double x, double y)
+    {
+        var (dx, dy, carry) = PointerStep((x, y), _holdLast, _holdCarry, InputSynth.ScreenHeight() * HoldDragGain);
+        _holdLast = (x, y);
+        _holdCarry = carry;
+        if (dx != 0 || dy != 0) InputSynth.MoveBy(dx, dy);
+    }
+
+    private void OnTouchpadPressed(string key, ActionSpec action)
     {
         if (_touchpadMouse is not { } mouse || TouchpadSettings.Owner(key) != null) return;
-        var action = ContextMatcher.ResolveButton(_config.Current, FocusTracker.Snapshot(), key);
         if (action is NativeAction or NoneAction) return;
         LogPress(GestureLabel(key), 1, action);
         // Nothing should still be held here, but a hold whose release was never seen would leak.

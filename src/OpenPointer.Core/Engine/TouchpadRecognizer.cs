@@ -32,8 +32,13 @@ internal sealed class TouchpadRecognizer
     /// strictness that suits one finger makes three feel unreliable. Both are measured over the part
     /// of the touch with every finger down, and stay well short of <see cref="MultiSwipe"/>.
     /// </summary>
-    internal const int MultiTapMs = 550;
-    internal const double MultiTapWobble = Still * 4;
+    internal const int MultiTapMs = 800;
+
+    /// <summary>
+    /// Just inside <see cref="MultiSwipe"/>: three fingers tapping roll about 9 mm on the way down and
+    /// up, measured on this pad, and a swipe announces itself mid-touch long before it gets here.
+    /// </summary>
+    internal const double MultiTapWobble = 0.18;
 
     /// <summary>
     /// A touch starting this soon after the last one ended is the same finger movement, which the pad

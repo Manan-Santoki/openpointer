@@ -405,6 +405,27 @@ public class RunawayGuardTests
     }
 
     [Fact]
+    public void DraggingThePointerKeepsTheFractionOfAPixelItCannotSendYet()
+    {
+        // A third of a pixel per frame rounds away to nothing on its own.
+        Assert.Equal(0, DeviceManager.PointerStep((0.0003, 0), (0, 0), (0, 0), 1000).Dx);
+
+        // Kept across frames, the same movement arrives whole: 100 frames of a third of a pixel.
+        var last = (X: 0.0, Y: 0.0);
+        var carry = (X: 0.0, Y: 0.0);
+        var moved = 0;
+        for (var frame = 1; frame <= 100; frame++)
+        {
+            var offset = (X: frame * 0.0003, Y: 0.0);
+            var (dx, _, next) = DeviceManager.PointerStep(offset, last, carry, 1000);
+            moved += dx;
+            (last, carry) = (offset, next);
+        }
+
+        Assert.InRange(moved, 29, 30);
+    }
+
+    [Fact]
     public void AFrozenPointerFreesItselfWhenTouchpadInputStops()
     {
         var router = new WindowsMouseRouter(_ => null, _ => { });
