@@ -127,14 +127,28 @@ public class TouchpadRecognizerTests
     [Fact]
     public void AThreeFingerTapFiresEvenWhenTheFingersLeaveOneAtATime()
     {
-        var (recognizer, fired, _) = Create("3-tap");
+        // Fingers a hand's width apart, as they rest: losing one moves the centroid of the rest far
+        // enough to read as a swipe, and a tap that never moved was being thrown away for it.
+        (double X, double Y)[] spread = [(0.25, 0.5), (0.5, 0.5), (0.75, 0.5)];
+        var (recognizer, fired, _) = Create("3-tap", "3-left", "3-right", "3-up", "3-down");
         long tick = 1000;
-        for (var i = 0; i < 8; i++) recognizer.Feed(Contacts(Three(0.5)), tick += 10);
-        // They leave one at a time, which drags the centroid a sixth of the pad across on its own.
-        recognizer.Feed(Contacts([(0.4, 0.5), (0.5, 0.5)]), tick += 10);
-        recognizer.Feed(Contacts([(0.4, 0.5)]), tick += 10);
+        for (var i = 0; i < 8; i++) recognizer.Feed(Contacts(spread), tick += 10);
+        recognizer.Feed(Contacts([spread[0], spread[1]]), tick += 10);
+        recognizer.Feed(Contacts([spread[0]]), tick += 10);
         recognizer.Feed([], tick + 10);
         Assert.Equal(["3-tap"], fired);
+    }
+
+    [Fact]
+    public void AThreeFingerSwipeStillNeedsTheFingersToActuallyGoSomewhere()
+    {
+        var (recognizer, fired, _) = Create("3-tap", "3-up");
+        // All three fingers travel up the pad together: that is the swipe, not the tap.
+        Play(recognizer, Enumerable.Range(0, 20).Select(i => new[]
+        {
+            (0.25, 0.8 - i * 0.03), (0.5, 0.8 - i * 0.03), (0.75, 0.8 - i * 0.03),
+        }));
+        Assert.Equal(["3-up"], fired);
     }
 
     [Fact]

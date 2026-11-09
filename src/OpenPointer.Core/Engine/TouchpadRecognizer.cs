@@ -280,8 +280,11 @@ internal sealed class TouchpadRecognizer
 
     private void MultiFinger(long tick)
     {
-        var dx = _centroid.X - _centroidStart.X;
-        var dy = _centroid.Y - _centroidStart.Y;
+        // Measured with every finger still down. A finger leaving moves the centroid of the rest by
+        // more than a swipe needs — fingers rest a hand's width apart — so the frames after the first
+        // one lifts read as a swipe nobody made, which then swallows the tap that was coming.
+        var dx = _centroidFull.X - _centroidStart.X;
+        var dy = _centroidFull.Y - _centroidStart.Y;
         if (Math.Max(Math.Abs(dx), Math.Abs(dy)) < MultiSwipe) return;
         var direction = Math.Abs(dx) > Math.Abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
         FireOnce(TouchpadGestures.Key($"{_maxFingers}-{direction}"));
