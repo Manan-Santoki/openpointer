@@ -71,6 +71,13 @@ public sealed class GeneralSettings
     /// <summary>Include touchpad mouse interfaces in the device list, only in developer mode.</summary>
     public bool ShowTouchpads { get; set; }
 
+    /// <summary>
+    /// How long after a keystroke touchpad gestures stand down, so a palm settling between words is
+    /// not a gesture. Typing continuously keeps it running, so this is really the quiet moment a
+    /// gesture waits for after the last key. Zero turns it off.
+    /// </summary>
+    public int TypingPauseMs { get; set; } = 600;
+
     /// <summary>"unchanged" (leave Windows alone), "windows" or "macos".</summary>
     public string CursorTheme { get; set; } = "unchanged";
 

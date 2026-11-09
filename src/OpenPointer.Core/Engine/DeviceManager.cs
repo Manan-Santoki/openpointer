@@ -226,11 +226,27 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     {
         var config = _config.Current;
         if (_paused || !config.General.DeveloperMode || !config.General.ShowTouchpads) return [];
+        // Mid-typing the hands are over the keyboard, and whatever brushes the pad came from a palm.
+        if (Typing.Within(config.General.TypingPauseMs))
+        {
+            // Said now and then rather than per touch: a palm resting on the pad while someone types
+            // is dozens of touches, and the point is to be able to tell this apart from a pad that
+            // has gone dead for some other reason.
+            var now = Environment.TickCount64;
+            if (now - _typingLogged > 2000)
+            {
+                _typingLogged = now;
+                Log.Info($"Touchpad gestures standing down: a key was struck within the last {config.General.TypingPauseMs} ms");
+            }
+
+            return [];
+        }
         var context = FocusTracker.Snapshot();
         return TouchpadGestures.All.Where(g => settings.Owner(g.Key) == null &&
             ContextMatcher.ResolveButton(config, context, g.Key) is not (NativeAction or NoneAction)).Select(g => g.Key).ToHashSet();
     }
 
+    private long _typingLogged;
     private int _touchId;
     private volatile bool _pointerHeld;
     private (int Touch, Dictionary<string, (int Count, long Last)> Keys) _firedInTouch = (-1, []);

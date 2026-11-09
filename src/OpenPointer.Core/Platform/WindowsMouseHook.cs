@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using OpenPointer.Config;
 using OpenPointer.Engine;
 
 namespace OpenPointer.Platform;
@@ -15,8 +16,8 @@ internal sealed class WindowsMouseHook(WindowsMouseRouter router, Action<string,
     private readonly ConcurrentQueue<Action> _commands = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Dictionary<nint, string?> _deviceNames = [];
-    private HookProc? _callback;
-    private nint _hook;
+    private HookProc? _callback, _keyCallback;
+    private nint _hook, _keyHook;
     private nint _window;
     private uint _threadId;
     private int _disposed;
@@ -55,6 +56,12 @@ internal sealed class WindowsMouseHook(WindowsMouseRouter router, Action<string,
             _hook = SetWindowsHookExW(14, _callback, GetModuleHandleW(null), 0);
             if (_hook == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
             ObservesDevices = StartRawInput();
+            // The keyboard is watched from here too, only to know when it was last used: gestures on
+            // the pad keep out of the way while someone types. A failure costs palm rejection, not
+            // remapping, so it is a warning rather than the end of the thread.
+            _keyCallback = OnKey;
+            _keyHook = SetWindowsHookExW(13, _keyCallback, GetModuleHandleW(null), 0);
+            if (_keyHook == 0) Log.Warn($"Typing detection unavailable (hook error {Marshal.GetLastWin32Error()}); the touchpad will not stand down while typing");
             _ready.TrySetResult();
             while (GetMessageW(out var message, 0, 0, 0) > 0)
             {
@@ -82,6 +89,7 @@ internal sealed class WindowsMouseHook(WindowsMouseRouter router, Action<string,
         finally
         {
             if (_hook != 0) UnhookWindowsHookEx(_hook);
+            if (_keyHook != 0) UnhookWindowsHookEx(_keyHook);
             if (_window != 0) DestroyWindow(_window);
             router.Cancel();
         }
@@ -134,6 +142,37 @@ internal sealed class WindowsMouseHook(WindowsMouseRouter router, Action<string,
         if (_hookTick - _lastReinstallLog < 60_000) return;
         _lastReinstallLog = _hookTick;
         Log.Warn("Windows mouse hook stopped receiving input; reinstalled it");
+    }
+
+    private nint OnKey(int code, nint message, nint data)
+    {
+        if (code >= 0)
+        {
+            try
+            {
+                var key = Marshal.PtrToStructure<KeyInput>(data);
+                // LLKHF_INJECTED and our own signature: keys OpenPointer sent are not someone typing,
+                // or a gesture that sends keys would silence the next gesture.
+                if ((key.Flags & 0x10) == 0 && key.ExtraInfo != InputSynth.Signature && !KeyChord.IsModifier((ushort)key.Vk))
+                    Typing.Noticed();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Keyboard hook", ex);
+            }
+        }
+
+        return CallNextHookEx(_keyHook, code, message, data);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyInput
+    {
+        public uint Vk;
+        public uint ScanCode;
+        public uint Flags;
+        public uint Time;
+        public nint ExtraInfo;
     }
 
     private nint OnMouse(int code, nint message, nint data)

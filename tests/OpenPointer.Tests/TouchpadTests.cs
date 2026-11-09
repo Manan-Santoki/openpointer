@@ -379,6 +379,19 @@ public class PadPressOwnershipTests
     }
 }
 
+public class TypingPauseTests
+{
+    [Fact]
+    public void GesturesStandDownForAMomentAfterAKeystrokeAndThenComeBack()
+    {
+        Assert.False(Typing.Within(600, now: 10_000, at: 0)); // nothing typed since the app started
+        Assert.True(Typing.Within(600, now: 10_000, at: 10_000)); // a key this very moment
+        Assert.True(Typing.Within(600, now: 10_599, at: 10_000)); // still inside the quiet moment
+        Assert.False(Typing.Within(600, now: 10_600, at: 10_000)); // and the pad is live again
+        Assert.False(Typing.Within(0, now: 10_000, at: 10_000)); // zero turns the whole thing off
+    }
+}
+
 public class RunawayGuardTests
 {
     [Fact]
