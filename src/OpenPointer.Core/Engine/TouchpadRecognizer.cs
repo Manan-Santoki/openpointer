@@ -15,11 +15,11 @@ internal sealed class TouchpadRecognizer
         Still = 0.03, MultiSwipe = 0.2;
 
     /// <summary>
-    /// How far a finger must travel along an edge before the slide is taken as one. A hand resting on
-    /// the pad drifts a few millimetres, and the edges are where a palm lands: under the space bar, or
-    /// beside the pad. Far enough to be meant, close enough to leave the sweep its range.
+    /// How far a finger must travel along an edge before the slide is taken as one. Barely more than
+    /// the old limit: asking for real distance made a slide feel slow to start, and it was never the
+    /// distance that told a resting hand apart anyway — <see cref="EdgeStartMs"/> does that.
     /// </summary>
-    internal const double EdgeStart = 0.10;
+    internal const double EdgeStart = 0.045;
 
     /// <summary>
     /// And how recently. Given long enough a resting hand drifts as far as a deliberate slide, so the
