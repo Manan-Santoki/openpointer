@@ -268,6 +268,18 @@ public class TouchpadRecognizerTests
     private static (double X, double Y)[] Three(double y) => [(0.4, y), (0.5, y), (0.6, y)];
 
     [Fact]
+    public void AnEdgeSlideActsWhenItIsRecognizedRatherThanAStepLater()
+    {
+        var (recognizer, fired, _) = Create("edge-top-left", "edge-top-right");
+        long tick = 1000;
+        recognizer.Feed(Contacts([(0.6, 0.02)]), tick += 7);
+        // Under 3 mm, travelled briskly, is what recognizes the slide: acting on it should not need
+        // another step's worth of travel after that.
+        for (var i = 1; i <= 3; i++) recognizer.Feed(Contacts([(0.6 - i * 0.015, 0.02)]), tick += 7);
+        Assert.Equal(["edge-top-left"], fired);
+    }
+
+    [Fact]
     public void AHandDriftingAlongAnEdgeAllDayIsNotASlide()
     {
         var (recognizer, fired, _) = Create("edge-top-left", "edge-top-right");

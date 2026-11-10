@@ -261,9 +261,12 @@ internal sealed class TouchpadRecognizer
             if (_edge != null)
             {
                 _mode = Mode.Edge;
-                // Step from here, not from where the finger landed, or the drift that came before
-                // engaging would fire several steps at once.
-                _anchor = point;
+                // One step behind the finger, so the slide acts the moment it is recognized instead
+                // of asking for a step's worth of travel on top of what it took to get here. Behind
+                // rather than from where the finger landed: a slow approach would otherwise have all
+                // of its drift counted and fire several steps at once.
+                var behind = Math.Sign(_edge is "left" or "right" ? point.Y - _window.Y : point.X - _window.X) * EdgeStep;
+                _anchor = _edge is "left" or "right" ? (point.X, point.Y - behind) : (point.X - behind, point.Y);
                 Measured?.Invoke($"{_edge} edge engaged {tick - _start} ms into the touch, " +
                                  $"{Distance(_window, point):F3} travelled in the last {tick - _windowTick} ms");
             }
