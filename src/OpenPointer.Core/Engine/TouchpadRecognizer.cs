@@ -74,6 +74,14 @@ internal sealed class TouchpadRecognizer
 
     public bool CornersNeedHold { get; set; } = true;
 
+    /// <summary>
+    /// Set while the hands belong to something else — typing — so nothing is recognized and anything
+    /// in progress lets go. Checked every frame rather than once per touch: a palm that lands during
+    /// a pause in typing is already on the pad when the typing starts again, and it is the sliding of
+    /// that palm, not its landing, that would otherwise be read as a gesture.
+    /// </summary>
+    public bool StandDown { get; set; }
+
     /// <summary>Pad width over height; X is scaled by it so circles and distances are round.</summary>
     public double Aspect { get; set; } = 1.6;
 
@@ -143,8 +151,14 @@ internal sealed class TouchpadRecognizer
             TouchStarted?.Invoke();
         }
 
+        if (StandDown)
+        {
+            if (_mode == Mode.Hold) EndHold();
+            _mode = Mode.Ignored;
+            if (_locked) Lock(false);
+        }
         // Palms and accidental contacts never trigger anything.
-        if (touching.Any(c => !c.Confident)) _mode = Mode.Ignored;
+        else if (touching.Any(c => !c.Confident)) _mode = Mode.Ignored;
         else if (buttonDown && !_locked && _mode != Mode.Hold)
         {
             // Pressing the pad is a click, not a gesture, unless pressing it with these fingers is one.

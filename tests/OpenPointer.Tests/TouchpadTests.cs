@@ -328,6 +328,31 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void TypingStopsAGestureAlreadyUnderway()
+    {
+        var (recognizer, fired, locks) = Create("edge-top-left", "edge-top-right");
+        long tick = 1000;
+        // A palm lands on the top edge in a pause between words and starts sliding.
+        recognizer.Feed(Contacts([(0.5, 0.02)]), tick += 10);
+        for (var i = 1; i <= 4; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        Assert.NotEmpty(fired);
+
+        // The typing resumes with the palm already down: the rest of that slide is not a gesture.
+        var sofar = fired.Count;
+        recognizer.StandDown = true;
+        for (var i = 5; i <= 12; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(sofar, fired.Count);
+        Assert.Equal([true, false], locks); // and the pointer was handed back
+
+        // A touch that begins once the keyboard is quiet again works as before.
+        recognizer.StandDown = false;
+        recognizer.Feed(Contacts([(0.5, 0.02)]), tick += 10);
+        for (var i = 1; i <= 4; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        Assert.True(fired.Count > sofar);
+    }
+
+    [Fact]
     public void PalmsNeverTrigger()
     {
         var (recognizer, fired, _) = Create("corner-top-left", "edge-left-down");

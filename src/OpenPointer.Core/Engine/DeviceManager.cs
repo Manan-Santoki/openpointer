@@ -148,6 +148,8 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
         monitor.Frame += frame =>
         {
             TouchpadFrame?.Invoke(frame);
+            // Every frame, not once per touch: typing may begin with a palm already on the pad.
+            _recognizer.StandDown = Typing.Within(_config.Current.General.TypingPauseMs);
             _recognizer.Feed(frame.Contacts, frame.Tick, frame.ButtonDown);
             var now = Environment.TickCount64;
             if (_pointerHeld) _router?.HoldPointerUntil(now + 250);
