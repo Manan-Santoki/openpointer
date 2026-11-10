@@ -20,6 +20,13 @@ internal sealed class TouchpadRecognizer
     /// beside the pad. Far enough to be meant, close enough to leave the sweep its range.
     /// </summary>
     internal const double EdgeStart = 0.10;
+
+    /// <summary>
+    /// And how recently. Given long enough a resting hand drifts as far as a deliberate slide, so the
+    /// travel is measured over a window rather than over the whole touch: a hand at rest does not
+    /// cover six millimetres in a third of a second, and a slide meant as one does it without trying.
+    /// </summary>
+    internal const int EdgeStartMs = 350;
     /// <summary>
     /// How much of each end of an edge reads as fully 0 or 1 for a slide that tracks the finger: a
     /// fingertip never centres on the very rim, so without it the ends stay out of reach.
@@ -66,7 +73,8 @@ internal sealed class TouchpadRecognizer
     private int _maxFingers, _maxContacts;
     private double _maxSize, _maxSpread;
     private string? _firedKey;
-    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset;
+    private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset, _window;
+    private long _windowTick;
     private long _fullTick;
     private string? _holdKey;
     private int _holdFingers;
@@ -153,7 +161,8 @@ internal sealed class TouchpadRecognizer
             _mode = Mode.Undecided;
             _first = _last = _anchor = points[0];
             _centroidStart = _centroid = _centroidFull = centroid;
-            _fullTick = tick;
+            _window = points[0];
+            _fullTick = _windowTick = tick;
             _turn = 0;
             _box = (points[0].X, points[0].Y, points[0].X, points[0].Y);
             _hasHeading = false;
@@ -216,6 +225,8 @@ internal sealed class TouchpadRecognizer
 
     private void OneFinger((double X, double Y) point, long tick)
     {
+        // Where the finger was a moment ago, for judging an edge slide on speed and not on patience.
+        if (tick - _windowTick > EdgeStartMs) (_window, _windowTick) = (point, tick);
         var moved = Distance(point, _first);
         var step = Distance(point, _last);
         _box = (Math.Min(_box.MinX, point.X), Math.Min(_box.MinY, point.Y), Math.Max(_box.MaxX, point.X), Math.Max(_box.MaxY, point.Y));
@@ -246,8 +257,16 @@ internal sealed class TouchpadRecognizer
                 return;
             }
 
-            _edge ??= SlideEdge(_first, point);
-            if (_edge != null) _mode = Mode.Edge;
+            _edge ??= SlideEdge(_window, point);
+            if (_edge != null)
+            {
+                _mode = Mode.Edge;
+                // Step from here, not from where the finger landed, or the drift that came before
+                // engaging would fire several steps at once.
+                _anchor = point;
+                Measured?.Invoke($"{_edge} edge engaged {tick - _start} ms into the touch, " +
+                                 $"{Distance(_window, point):F3} travelled in the last {tick - _windowTick} ms");
+            }
             else if (moved > Still && Math.Abs(_turn) > Math.PI / 2 && HasCircles) _mode = Mode.Circle;
         }
 

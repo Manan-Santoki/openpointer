@@ -57,7 +57,7 @@ public class TouchpadRecognizerTests
     public void EdgeSlideRepeatsPerStepAndHoldsThePointer()
     {
         var (recognizer, fired, locks) = Create("edge-right-down", "edge-right-up");
-        Play(recognizer, Line((0.99, 0.1), (0.99, 0.6)));
+        Play(recognizer, Line((0.99, 0.05), (0.99, 0.95)));
         Assert.True(fired.Count >= 5);
         Assert.All(fired, key => Assert.Equal("edge-right-down", key));
         Assert.Equal([true, false], locks);
@@ -268,6 +268,24 @@ public class TouchpadRecognizerTests
     private static (double X, double Y)[] Three(double y) => [(0.4, y), (0.5, y), (0.6, y)];
 
     [Fact]
+    public void AHandDriftingAlongAnEdgeAllDayIsNotASlide()
+    {
+        var (recognizer, fired, _) = Create("edge-top-left", "edge-top-right");
+        long tick = 1000;
+        // A palm settles under the space bar and creeps along the top edge: the same distance a
+        // deliberate slide covers, taken a hundred times longer over it.
+        recognizer.Feed(Contacts([(0.6, 0.02)]), tick += 10);
+        for (var i = 1; i <= 40; i++) recognizer.Feed(Contacts([(0.6 - i * 0.005, 0.02)]), tick += 100);
+        recognizer.Feed([], tick + 10);
+        Assert.Empty(fired);
+
+        // The same travel at the speed of a hand that means it.
+        recognizer.Feed(Contacts([(0.6, 0.02)]), tick += 500);
+        for (var i = 1; i <= 40; i++) recognizer.Feed(Contacts([(0.6 - i * 0.005, 0.02)]), tick += 7);
+        Assert.NotEmpty(fired);
+    }
+
+    [Fact]
     public void MovingAwayFromTheEdgeIsAnOrdinaryPointerMove()
     {
         var (recognizer, fired, locks) = Create("edge-left-down");
@@ -336,13 +354,13 @@ public class TouchpadRecognizerTests
         long tick = 1000;
         // A palm lands on the top edge in a pause between words and starts sliding.
         recognizer.Feed(Contacts([(0.5, 0.02)]), tick += 10);
-        for (var i = 1; i <= 4; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        for (var i = 1; i <= 8; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
         Assert.NotEmpty(fired);
 
         // The typing resumes with the palm already down: the rest of that slide is not a gesture.
         var sofar = fired.Count;
         recognizer.StandDown = true;
-        for (var i = 5; i <= 12; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        for (var i = 9; i <= 16; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
         recognizer.Feed([], tick + 10);
         Assert.Equal(sofar, fired.Count);
         Assert.Equal([true, false], locks); // and the pointer was handed back
@@ -350,7 +368,7 @@ public class TouchpadRecognizerTests
         // A touch that begins once the keyboard is quiet again works as before.
         recognizer.StandDown = false;
         recognizer.Feed(Contacts([(0.5, 0.02)]), tick += 10);
-        for (var i = 1; i <= 4; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
+        for (var i = 1; i <= 8; i++) recognizer.Feed(Contacts([(0.5 - i * 0.03, 0.02)]), tick += 10);
         Assert.True(fired.Count > sofar);
     }
 
