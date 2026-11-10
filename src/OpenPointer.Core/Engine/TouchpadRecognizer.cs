@@ -64,8 +64,8 @@ internal sealed class TouchpadRecognizer
     private Mode _mode;
     private long _start;
     private int _maxFingers, _maxContacts;
-    private double _maxSize;
-    private bool _fired;
+    private double _maxSize, _maxSpread;
+    private string? _firedKey;
     private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset;
     private long _fullTick;
     private string? _holdKey;
@@ -126,11 +126,12 @@ internal sealed class TouchpadRecognizer
     public event Action? TouchStarted;
 
     /// <summary>
-    /// Raised when a touch with several fingers ends having fired nothing, with the measurements that
-    /// kept it out. These are the gestures people retry when they do not land, and this says which
-    /// limit they fell outside.
+    /// Raised when a touch of several fingers ends, with what it measured and what came of it. A pad
+    /// that does not report contact size cannot tell a palm from a finger by itself, so the numbers
+    /// that might — how far apart the contacts were, how long they were down, how far they went —
+    /// have to be seen before anything can be filtered on them.
     /// </summary>
-    public event Action<string>? Missed;
+    public event Action<string>? Measured;
 
     /// <param name="buttonDown">The pad is physically pressed: a click, never a gesture (a thumb resting in a corner to click).</param>
     public void Feed(IReadOnlyList<TouchContact> contacts, long tick, bool buttonDown = false)
@@ -189,6 +190,11 @@ internal sealed class TouchpadRecognizer
             // nothing about whether the hand moved.
             _centroidFull = centroid;
             _fullTick = tick;
+            // The widest gap between any two contacts. Fingers rest a hand's width apart; a palm the
+            // pad has split into several contacts does not.
+            for (var i = 0; i < points.Count; i++)
+                for (var j = i + 1; j < points.Count; j++)
+                    _maxSpread = Math.Max(_maxSpread, Distance(points[i], points[j]));
         }
 
         if (_mode == Mode.Hold)
@@ -339,16 +345,19 @@ internal sealed class TouchpadRecognizer
 
         // Two fingers are Windows' own scrolling and right click, which come to nothing here by
         // design and would fill the log; three or more is where OpenPointer's gestures live.
-        if (!_fired && _maxFingers >= 3)
+        if (_maxFingers >= 3)
         {
-            Missed?.Invoke($"{_maxFingers} fingers ({_maxContacts} reported, biggest {_maxSize:F3} of the pad), {_mode}, {tick - _start} ms " +
-                           $"({_fullTick - _start} ms with all of them down), {Distance(_centroidFull, _centroidStart):F3} pad heights of travel" +
-                           (_clicked ? ", clicked" : ""));
+            Measured?.Invoke($"{_maxFingers} fingers, {_maxSpread:F2} apart, {_fullTick - _start} ms down, " +
+                             $"{Distance(_centroidFull, _centroidStart):F3} travel, {_mode}" +
+                             (_maxSize > 0 ? $", biggest contact {_maxSize:F3}" : "") +
+                             (_clicked ? ", clicked" : "") +
+                             $" -> {(_firedKey is { } key ? key[TouchpadGestures.Prefix.Length..] : "nothing")}");
         }
 
         if (_locked) Lock(false);
         _clicked = false;
-        _fired = false;
+        _firedKey = null;
+        _maxSpread = 0;
         _maxSize = 0;
         _maxContacts = 0;
         _maxFingers = 0;
@@ -366,7 +375,7 @@ internal sealed class TouchpadRecognizer
 
     private void StartHold(string key, (double X, double Y) centroid)
     {
-        _fired = true;
+        _firedKey = key;
         _mode = Mode.Hold;
         _holdKey = key;
         _holdAnchor = centroid;
@@ -486,7 +495,7 @@ internal sealed class TouchpadRecognizer
     private void Fire(string key)
     {
         if (!Active.Contains(key)) return;
-        _fired = true;
+        _firedKey = key;
         Fired?.Invoke(key);
     }
 
@@ -498,8 +507,8 @@ internal sealed class TouchpadRecognizer
     {
         if (_lastOnce == key && _start - _lastEnd < MergeTouchMs)
         {
-            Missed?.Invoke($"{key[TouchpadGestures.Prefix.Length..]} came {_start - _lastEnd} ms after the last touch ended, " +
-                           $"so it is the tail of that one rather than a new gesture (under {MergeTouchMs} ms)");
+            Measured?.Invoke($"{key[TouchpadGestures.Prefix.Length..]} came {_start - _lastEnd} ms after the last touch ended, " +
+                             $"so it is the tail of that one rather than a new gesture (under {MergeTouchMs} ms)");
             return;
         }
 

@@ -209,7 +209,7 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
             var hold = _hold;
             QueueAction(() => OnTouchpadReleased(hold));
         };
-        _recognizer.Missed += reason => Log.Info($"Touchpad gesture missed: {reason}");
+        _recognizer.Measured += detail => Log.Info($"Touchpad touch: {detail}");
         _recognizer.Sliding += (key, along) =>
         {
             var touch = _touchId;
