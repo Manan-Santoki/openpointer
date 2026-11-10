@@ -70,6 +70,17 @@ internal sealed class TouchpadRecognizer
 
     private Mode _mode;
     private long _start;
+    private readonly Dictionary<int, (double X, double Y)> _previous = [];
+
+    /// <summary>
+    /// How far the fingers have travelled together since the touch began, accumulated frame by frame
+    /// from the contacts the two frames have in common. The centroid of whoever happens to be down
+    /// cannot be used for this: a finger leaving moves it by more than a swipe needs, and a contact
+    /// the pad drops for a frame freezes it. One is a swipe nobody made, the other a swipe that
+    /// finishes as a tap and pauses the music.
+    /// </summary>
+    private (double X, double Y) _pan;
+
     private int _maxFingers, _maxContacts;
     private double _maxSize, _maxSpread;
     private string? _firedKey;
@@ -155,6 +166,19 @@ internal sealed class TouchpadRecognizer
 
         var points = touching.Select(c => (X: c.X * Aspect, c.Y)).ToList();
         var centroid = (X: points.Average(p => p.X), Y: points.Average(p => p.Y));
+        double movedX = 0, movedY = 0;
+        var shared = 0;
+        foreach (var contact in touching)
+        {
+            if (!_previous.TryGetValue(contact.Id, out var was)) continue;
+            movedX += contact.X * Aspect - was.X;
+            movedY += contact.Y - was.Y;
+            shared++;
+        }
+
+        if (shared > 0) _pan = (_pan.X + movedX / shared, _pan.Y + movedY / shared);
+        _previous.Clear();
+        foreach (var contact in touching) _previous[contact.Id] = (contact.X * Aspect, contact.Y);
         if (_maxFingers == 0)
         {
             _start = tick;
@@ -162,6 +186,8 @@ internal sealed class TouchpadRecognizer
             _first = _last = _anchor = points[0];
             _centroidStart = _centroid = _centroidFull = centroid;
             _window = points[0];
+            _pan = (0, 0);
+            _previous.Clear();
             _fullTick = _windowTick = tick;
             _turn = 0;
             _box = (points[0].X, points[0].Y, points[0].X, points[0].Y);
@@ -339,11 +365,8 @@ internal sealed class TouchpadRecognizer
 
     private void MultiFinger(long tick)
     {
-        // Measured with every finger still down. A finger leaving moves the centroid of the rest by
-        // more than a swipe needs — fingers rest a hand's width apart — so the frames after the first
-        // one lifts read as a swipe nobody made, which then swallows the tap that was coming.
-        var dx = _centroidFull.X - _centroidStart.X;
-        var dy = _centroidFull.Y - _centroidStart.Y;
+        var dx = _pan.X;
+        var dy = _pan.Y;
         if (Math.Max(Math.Abs(dx), Math.Abs(dy)) < MultiSwipe) return;
         var direction = Math.Abs(dx) > Math.Abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
         FireOnce(TouchpadGestures.Key($"{_maxFingers}-{direction}"));
@@ -361,7 +384,7 @@ internal sealed class TouchpadRecognizer
                 FireOnce(corner);
             // Several fingers down and up again, having gone nowhere while they were all down.
             else if (_maxFingers >= 3 && _fullTick - _start <= MultiTapMs &&
-                     Distance(_centroidFull, _centroidStart) < MultiTapWobble)
+                     Math.Sqrt(_pan.X * _pan.X + _pan.Y * _pan.Y) < MultiTapWobble)
                 FireOnce(TouchpadGestures.Key($"{Math.Min(_maxFingers, 5)}-tap"));
         }
 
@@ -370,7 +393,7 @@ internal sealed class TouchpadRecognizer
         if (_maxFingers >= 3)
         {
             Measured?.Invoke($"{_maxFingers} fingers, {_maxSpread:F2} apart, {_fullTick - _start} ms down, " +
-                             $"{Distance(_centroidFull, _centroidStart):F3} travel, {_mode}" +
+                             $"{Math.Sqrt(_pan.X * _pan.X + _pan.Y * _pan.Y):F3} travel, {_mode}" +
                              (_maxSize > 0 ? $", biggest contact {_maxSize:F3}" : "") +
                              (_clicked ? ", clicked" : "") +
                              $" -> {(_firedKey is { } key ? key[TouchpadGestures.Prefix.Length..] : "nothing")}");

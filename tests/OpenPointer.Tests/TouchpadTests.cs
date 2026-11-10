@@ -142,6 +142,27 @@ public class TouchpadRecognizerTests
     }
 
     [Fact]
+    public void AFourFingerSwipeSurvivesThePadLosingAContactPartway()
+    {
+        var (recognizer, fired, _) = Create("4-tap", "4-left");
+        long tick = 1000;
+        (double X, double Y)[] Hand(double shift) =>
+            [(0.65 - shift, 0.5), (0.5 - shift, 0.5), (0.35 - shift, 0.5), (0.2 - shift, 0.5)];
+
+        recognizer.Feed(Contacts(Hand(0)), tick += 7);
+        for (var i = 1; i <= 10; i++)
+        {
+            // Four fingers sweep together, and partway the pad stops reporting one of them: the three
+            // it still sees keep going, so this is a swipe and not a hand that stood still.
+            var hand = Hand(i * 0.015);
+            recognizer.Feed(Contacts(i >= 4 ? hand.Take(3).ToArray() : hand), tick += 7);
+        }
+
+        recognizer.Feed([], tick + 10);
+        Assert.Equal(["4-left"], fired);
+    }
+
+    [Fact]
     public void AMovementTooFarForATapAndTooShortForASwipeIsNeither()
     {
         var (recognizer, fired, _) = Create("4-tap", "4-up", "4-down");
