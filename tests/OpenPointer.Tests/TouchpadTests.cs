@@ -47,7 +47,9 @@ public class TouchpadRecognizerTests
         recognizer.CornersNeedHold = true;
         Play(recognizer, [[(0.02, 0.97)], [(0.02, 0.97)]]);
         Assert.Empty(fired);
-        Play(recognizer, Enumerable.Repeat(new[] { (0.02, 0.97) }, 60), msPerStep: 10);
+        // Held past the hold time rather than for a fixed number of frames, so the test says what it
+        // means when that time is tuned.
+        Play(recognizer, Enumerable.Repeat(new[] { (0.02, 0.97) }, TouchpadRecognizer.HoldMs / 10 + 5), msPerStep: 10);
         Assert.Equal(["corner-bottom-left"], fired);
     }
 

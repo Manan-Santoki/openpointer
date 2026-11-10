@@ -4,7 +4,14 @@ using System.Runtime.InteropServices;
 namespace OpenPointer.Platform;
 
 /// <summary>One finger on a precision touchpad. X and Y run 0..1 from the top-left corner.</summary>
-public readonly record struct TouchContact(int Id, double X, double Y, bool Touching, bool Confident);
+/// <param name="Width">How wide the contact is, as a fraction of the pad's width; 0 when the pad does not say.</param>
+/// <param name="Height">How tall the contact is, as a fraction of the pad's height; 0 when the pad does not say.</param>
+public readonly record struct TouchContact(
+    int Id, double X, double Y, bool Touching, bool Confident, double Width = 0, double Height = 0)
+{
+    /// <summary>The larger of the two, as a fraction of the pad; 0 when the pad reports no size.</summary>
+    public double Size => Math.Max(Width, Height);
+}
 
 /// <summary>Every finger on the pad at one moment.</summary>
 public sealed record TouchFrame(string Device, IReadOnlyList<TouchContact> Contacts, bool ButtonDown, long Tick);
@@ -26,9 +33,12 @@ internal sealed class TouchpadReportParser
     private readonly record struct Axis(ushort Collection, int Min, int Max)
     {
         public double Normalize(ulong raw) => Max > Min ? Math.Clamp(((int)raw - Min) / (double)(Max - Min), 0, 1) : 0;
+
+        /// <summary>A length in this axis' units as a fraction of the axis, for a contact's size.</summary>
+        public double Fraction(ulong raw) => Max > Min ? Math.Clamp((double)raw / (Max - Min), 0, 1) : 0;
     }
 
-    private readonly record struct Finger(ushort Collection, Axis X, Axis Y);
+    private readonly record struct Finger(ushort Collection, Axis X, Axis Y, Axis? Width, Axis? Height);
 
     /// <summary>Physical pad size from the descriptor, when it reports one.</summary>
     public (double Width, double Height)? SizeMm { get; }
@@ -49,7 +59,8 @@ internal sealed class TouchpadReportParser
         _fingers = values.Where(v => v.UsagePage == Digitizer && v.Usage == 0x51)
             .Select(v => (Collection: v.LinkCollection, X: Find(GenericDesktop, 0x30, v.LinkCollection), Y: Find(GenericDesktop, 0x31, v.LinkCollection)))
             .Where(f => f.X != null && f.Y != null)
-            .Select(f => new Finger(f.Collection, f.X!.Value, f.Y!.Value)).ToArray();
+            .Select(f => new Finger(f.Collection, f.X!.Value, f.Y!.Value,
+                Find(Digitizer, 0x48, f.Collection), Find(Digitizer, 0x49, f.Collection))).ToArray();
         if (_fingers.Length == 0) throw new NotSupportedException("Not a precision touchpad.");
         _contactCount = Find(Digitizer, 0x54);
 
@@ -59,6 +70,9 @@ internal sealed class TouchpadReportParser
     }
 
     public int MaxContacts => _fingers.Length;
+
+    /// <summary>Whether the pad says how big each contact is, which is what tells a palm from a finger.</summary>
+    public bool ReportsContactSize => _fingers.Any(f => f.Width != null || f.Height != null);
 
     private static double? Millimetres(ValueCaps value)
     {
@@ -94,7 +108,12 @@ internal sealed class TouchpadReportParser
             var x = Value(GenericDesktop, finger.Collection, 0x30, report);
             var y = Value(GenericDesktop, finger.Collection, 0x31, report);
             if (x == null || y == null) continue;
-            _pending.Add(new TouchContact((int)id, finger.X.Normalize(x.Value), finger.Y.Normalize(y.Value), tip, confident));
+            // Width and height are optional in the descriptor; without them a palm looks like a finger.
+            var width = finger.Width is { } w && Value(Digitizer, finger.Collection, 0x48, report) is { } raw
+                ? w.Fraction(raw) : 0;
+            var height = finger.Height is { } h && Value(Digitizer, finger.Collection, 0x49, report) is { } rawHeight
+                ? h.Fraction(rawHeight) : 0;
+            _pending.Add(new TouchContact((int)id, finger.X.Normalize(x.Value), finger.Y.Normalize(y.Value), tip, confident, width, height));
         }
         if (_pending.Count < _expected) return null;
 
@@ -221,6 +240,8 @@ public sealed class TouchpadMonitor : IDisposable
         try
         {
             var parser = new TouchpadReportParser(data);
+            Log.Info($"Touchpad descriptor: up to {parser.MaxContacts} contacts, contact size " +
+                     (parser.ReportsContactSize ? "reported" : "not reported (a palm reads as a finger)"));
             DeviceFound?.Invoke(path, parser.MaxContacts, parser.SizeMm);
             return (path, parser, data);
         }

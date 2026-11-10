@@ -13,6 +13,13 @@ internal sealed class TouchpadRecognizer
     // Zones and distances are in pad heights, so they feel the same on wide and narrow pads.
     internal const double CornerX = TouchpadGestures.CornerX, CornerY = TouchpadGestures.CornerY, EdgeBand = TouchpadGestures.EdgeBand, EdgeKeep = 0.16, EdgeStep = 0.08, SwipeIn = 0.25,
         Still = 0.03, MultiSwipe = 0.2;
+
+    /// <summary>
+    /// How far a finger must travel along an edge before the slide is taken as one. A hand resting on
+    /// the pad drifts a few millimetres, and the edges are where a palm lands: under the space bar, or
+    /// beside the pad. Far enough to be meant, close enough to leave the sweep its range.
+    /// </summary>
+    internal const double EdgeStart = 0.10;
     /// <summary>
     /// How much of each end of an edge reads as fully 0 or 1 for a slide that tracks the finger: a
     /// fingertip never centres on the very rim, so without it the ends stay out of reach.
@@ -24,7 +31,7 @@ internal sealed class TouchpadRecognizer
     /// be roughly round; tiny jiggles and flat zigzags turn just as much but are not circles.
     /// </summary>
     internal const double MinCircle = 0.2, MaxCircleStretch = 2.5, HeadingStep = 0.012;
-    internal const int TapMs = 250, HoldMs = 450, SwipeInMs = 350;
+    internal const int TapMs = 250, HoldMs = 700, SwipeInMs = 350;
 
     /// <summary>
     /// A tap with several fingers is given longer than a one-finger tap, and a wider wobble than
@@ -57,6 +64,7 @@ internal sealed class TouchpadRecognizer
     private Mode _mode;
     private long _start;
     private int _maxFingers, _maxContacts;
+    private double _maxSize;
     private bool _fired;
     private (double X, double Y) _first, _last, _anchor, _centroidStart, _centroid, _centroidFull, _holdAnchor, _holdOffset;
     private long _fullTick;
@@ -129,6 +137,7 @@ internal sealed class TouchpadRecognizer
     {
         var touching = contacts.Where(c => c.Touching).ToList();
         _maxContacts = Math.Max(_maxContacts, contacts.Count);
+        foreach (var contact in contacts) _maxSize = Math.Max(_maxSize, contact.Size);
         if (touching.Count == 0)
         {
             if (_maxFingers > 0) End(tick);
@@ -332,7 +341,7 @@ internal sealed class TouchpadRecognizer
         // design and would fill the log; three or more is where OpenPointer's gestures live.
         if (!_fired && _maxFingers >= 3)
         {
-            Missed?.Invoke($"{_maxFingers} fingers ({_maxContacts} reported), {_mode}, {tick - _start} ms " +
+            Missed?.Invoke($"{_maxFingers} fingers ({_maxContacts} reported, biggest {_maxSize:F3} of the pad), {_mode}, {tick - _start} ms " +
                            $"({_fullTick - _start} ms with all of them down), {Distance(_centroidFull, _centroidStart):F3} pad heights of travel" +
                            (_clicked ? ", clicked" : ""));
         }
@@ -340,6 +349,7 @@ internal sealed class TouchpadRecognizer
         if (_locked) Lock(false);
         _clicked = false;
         _fired = false;
+        _maxSize = 0;
         _maxContacts = 0;
         _maxFingers = 0;
         _mode = Mode.Undecided;
@@ -424,7 +434,7 @@ internal sealed class TouchpadRecognizer
     {
         var dx = Math.Abs(p.X - start.X);
         var dy = Math.Abs(p.Y - start.Y);
-        if (Math.Max(dx, dy) < Still) return null;
+        if (Math.Max(dx, dy) < EdgeStart) return null;
         foreach (var edge in EdgesAt(start))
         {
             var vertical = edge is "left" or "right";
