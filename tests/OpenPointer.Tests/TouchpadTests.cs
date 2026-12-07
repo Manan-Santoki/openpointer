@@ -498,6 +498,16 @@ public class RunawayGuardTests
     }
 
     [Fact]
+    public void ChordsMeantOnceRunOncePerSlide()
+    {
+        Assert.True(DeviceManager.MayRepeat(new KeysAction("ctrl+c"), 0, 0));
+        Assert.False(DeviceManager.MayRepeat(new KeysAction("ctrl+c"), 1, 10_000));
+        Assert.False(DeviceManager.MayRepeat(new KeysAction("ctrl+v"), 1, 10_000));
+        Assert.True(DeviceManager.MayRepeat(new KeysAction("ctrl+v") { Repeat = true }, 1, 10_000));
+        Assert.False(DeviceManager.MayRepeat(new KeysAction("volume_up") { Repeat = false }, 1, 10_000));
+    }
+
+    [Fact]
     public void ThePadsOwnClickIsSwallowedOnlyWhileItsPressIsAGesture()
     {
         var router = new WindowsMouseRouter(_ => null, _ => { });

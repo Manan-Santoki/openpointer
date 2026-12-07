@@ -256,9 +256,13 @@ public sealed class DeviceManager : IDeviceControl, IDisposable
     /// <summary>Fastest a repeating gesture runs its action, and the most times one touch may run it.</summary>
     internal const int RepeatIntervalMs = 80, MaxRepeatsPerTouch = 40;
 
-    /// <summary>Whether a gesture may run its action again in the same touch.</summary>
+    /// <summary>
+    /// Whether a gesture may run its action again in the same touch. Only keys that repeat when held
+    /// do: sliding through volume or arrow keys is the point, but a chord like ctrl+c or ctrl+v is
+    /// meant once, and pasting again every few millimetres of slide is never what was asked for.
+    /// </summary>
     internal static bool MayRepeat(ActionSpec action, int count, long sinceLast) =>
-        count == 0 || action is (KeysAction or ScrollAction) && count < MaxRepeatsPerTouch && sinceLast >= RepeatIntervalMs;
+        count == 0 || action is KeysAction { ShouldRepeat: true } or ScrollAction && count < MaxRepeatsPerTouch && sinceLast >= RepeatIntervalMs;
 
     /// <summary>Edge slides whose action tracks the finger, resolved once per touch.</summary>
     private HashSet<string> _sliders = [];

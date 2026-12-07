@@ -102,7 +102,7 @@ internal static class TouchpadView
         TouchpadGestures.Corners => windows.CornersNeedHold
             ? "Touch and hold a corner for half a second. Tap to click is on in Windows, so a quick tap still clicks."
             : "Tap a corner with one finger.",
-        TouchpadGestures.EdgeSlides => "Start at the very edge and slide along it. Shortcuts and media keys repeat as you slide, which suits volume or brightness; apps and macros run once. The pointer stays put while the gesture runs.",
+        TouchpadGestures.EdgeSlides => "Start at the very edge and slide along it. Keys that repeat when held, like volume, brightness or arrows, repeat as you slide; shortcuts like Ctrl+C, apps and macros run once. The pointer stays put while the gesture runs.",
         TouchpadGestures.EdgeSwipes => "Start at the very edge and flick toward the middle.",
         TouchpadGestures.Circles => "Circle twice with one finger anywhere on the pad. Keep circling to repeat shortcuts and media keys once per turn; apps and macros run once.",
         TouchpadGestures.FiveFingers => "Windows treats five fingers as its four-finger tap, so this is free when four-finger taps are set to Nothing.",
