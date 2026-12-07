@@ -6,6 +6,26 @@ Each release's notes on GitHub are taken from its section here, so add an entry 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
+### Added
+- **Volume slider** for a touchpad edge: choose *Volume slider (edge slide)* and the volume follows your finger as it slides, covering the whole range in one sweep. It counts how far you slide, so brushing the edge changes nothing, and the Windows volume overlay stays up while you slide.
+- **Pressing the pad with three or four fingers** is now a gesture you can hold, like a mouse button. Paired with autoscroll, the page scrolls toward wherever your fingers move; let go without scrolling and it middle-clicks, so it still closes tabs and opens links in a new one. With other actions, moving your fingers drags the pointer.
+- A middle-click autoscroll can be latched with one click, as on a mouse: move the pointer and it scrolls until the next click.
+- **Cycle** action: steps through a list of actions, one per press, and starts over at the end. *Cycle snap position* moves a window around the screen.
+
+### Changed
+- Touchpad gestures stand down while you type and for a moment after, so a palm resting on the pad no longer sets them off. The pause is `General.TypingPauseMs` in the config (600 ms; 0 turns it off).
+- An edge slide has to be a deliberate, quick movement, so a hand creeping along an edge is ignored. A corner needs a slightly longer hold.
+- Shortcuts like Ctrl+C or Ctrl+V on an edge slide run once per slide. Keys that repeat when held, such as volume or arrows, still repeat as you slide.
+
+### Fixed
+- Three- and four-finger taps are recognized when the fingers don't land or lift at the same moment, and lifting them no longer counts as a swipe.
+- A tap no longer fires twice, so a tap that opens the Start menu closes it again with the next tap.
+- A gentle four-finger swipe no longer counts as a tap and pauses the music.
+- A held gesture works again straight away, without lifting the whole hand off the pad.
+- A normal click right after a gesture is no longer lost.
+
 ## [0.9.1] - 2026-10-18
 
 ### Fixed
@@ -192,10 +212,8 @@ First build (not published as a release).
 - Fails safe: buttons are remapped only while OpenPointer runs.
 - Detects Logi Options+ and offers to stop it.
 
-[Unreleased]: https://github.com/Manan-Santoki/openpointer/compare/v0.8.1...HEAD
-[0.8.1]: https://github.com/Manan-Santoki/openpointer/compare/v0.7.0...v0.8.1
-[0.7.0]: https://github.com/Manan-Santoki/openpointer/compare/v0.6.0...v0.7.0
-[Unreleased]: https://github.com/Manan-Santoki/openpointer/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/Manan-Santoki/openpointer/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Manan-Santoki/openpointer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/Manan-Santoki/openpointer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Manan-Santoki/openpointer/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/Manan-Santoki/openpointer/compare/v0.8.1...v0.8.2
